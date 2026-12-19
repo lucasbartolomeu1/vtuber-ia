@@ -1,10 +1,10 @@
 # Licenças e Créditos dos Avatares Padrão
 
-Este documento registra a origem, a licença, as permissões verificadas e as expressões faciais testadas de cada avatar VRM incluído em `minha-vtuber/public/avatar/`.
+Este documento registra a origem, a licença, as permissões verificadas e as expressões faciais testadas de cada avatar VRM incluído em `vtuber-ia/public/avatar/`.
 
 - **Data da verificação:** 18/12/2026
 - **Política de seleção:** apenas fontes oficiais ou modelos com licença pública clara e permissiva. **Nenhum personagem de terceiros** (anime, jogos, marcas comerciais ou modelos de origem duvidosa) é utilizado.
-- **Redistribuição no repositório:** todos os 5 arquivos incluídos em `minha-vtuber/public/avatar/` possuem permissão expressa de redistribuição em seus respectivos termos oficiais (conforme detalhado abaixo).
+- **Redistribuição no repositório:** todos os 5 arquivos incluídos em `vtuber-ia/public/avatar/` possuem permissão expressa de redistribuição em seus respectivos termos oficiais (conforme detalhado abaixo).
 
 ## Resumo
 
@@ -22,12 +22,12 @@ Este documento registra a origem, a licença, as permissões verificadas e as ex
 
 ### 1. Miko (padrão) — `default-miko`
 
-- **Arquivo local:** `minha-vtuber/public/avatar/miko.vrm` (25.189.204 bytes / 24,0 MB)
+- **Arquivo local:** `vtuber-ia/public/avatar/miko.vrm` (25.189.204 bytes / 24,0 MB)
 - **Versão do formato:** VRM 0.x (`specVersion: 0.0`)
 - **Gênero / estilo:** Feminino
 - **Autor:** Yuki Shindo (AITuber OnAir)
 - **Link oficial e termos:** <https://miko.aituberonair.com/#terms>
-- **Resumo local dos termos:** [`minha-vtuber/MIKO_ASSET_TERMS.md`](../minha-vtuber/MIKO_ASSET_TERMS.md)
+- **Resumo local dos termos:** [`vtuber-ia/MIKO_ASSET_TERMS.md`](../vtuber-ia/MIKO_ASSET_TERMS.md)
 - **Licença:** Miko Character Usage Guidelines (em caso de divergência, prevalece o texto oficial em japonês)
 - **Data da verificação:** 18/12/2026
 - **Personalidade padrão associada:** `miko-animada` — Miko (Animada)
@@ -50,7 +50,7 @@ Este documento registra a origem, a licença, as permissões verificadas e as ex
 
 ### 2. Luna — VRM1 Sample — `default-vrm1-sample`
 
-- **Arquivo local:** `minha-vtuber/public/avatar/vrm1-sample.vrm` (10.776.032 bytes / 10,3 MB)
+- **Arquivo local:** `vtuber-ia/public/avatar/vrm1-sample.vrm` (10.776.032 bytes / 10,3 MB)
 - **Arquivo oficial de origem:** `VRM1_Constraint_Twist_Sample.vrm`
 - **Versão do formato:** VRM 1.0 (`specVersion: 1.0`, versão do modelo `v1.0.1`)
 - **Gênero / estilo:** Feminino
@@ -77,7 +77,7 @@ Este documento registra a origem, a licença, as permissões verificadas e as ex
 
 ### 3. Seed-san — `default-seed-san`
 
-- **Arquivo local:** `minha-vtuber/public/avatar/seed-san.vrm` (10.917.800 bytes / 10,4 MB)
+- **Arquivo local:** `vtuber-ia/public/avatar/seed-san.vrm` (10.917.800 bytes / 10,4 MB)
 - **Arquivo oficial de origem:** `Seed-san.vrm`
 - **Versão do formato:** VRM 1.0 (`specVersion: 1.0`, versão do modelo `1`)
 - **Gênero / estilo:** Estilizado / Tech
@@ -103,7 +103,7 @@ Este documento registra a origem, a licença, as permissões verificadas e as ex
 
 ### 4. Sakurada Fumiriya (Masculino) — `default-sakurada-fumiriya`
 
-- **Arquivo local:** `minha-vtuber/public/avatar/sakurada-fumiriya.vrm` (19.342.280 bytes / 18,5 MB)
+- **Arquivo local:** `vtuber-ia/public/avatar/sakurada-fumiriya.vrm` (19.342.280 bytes / 18,5 MB)
 - **Arquivo oficial de origem:** modelo oficial de amostra do VRoid Studio Beta (`Sakurada_Fumiriya.vrm`)
 - **Versão do formato:** VRM 0.x
 - **Gênero / estilo:** Masculino
@@ -129,7 +129,7 @@ Este documento registra a origem, a licença, as permissões verificadas e as ex
 
 ### 5. Arthur — Rocketbox (Homem mais velho) — `default-arthur-rocketbox`
 
-- **Arquivo local:** `minha-vtuber/public/avatar/arthur-rocketbox.vrm` (11.932.400 bytes / 11,4 MB)
+- **Arquivo local:** `vtuber-ia/public/avatar/arthur-rocketbox.vrm` (11.932.400 bytes / 11,4 MB)
 - **Arquivo oficial de origem:** Microsoft Rocketbox `Male_Adult_03` convertido para VRM 0.x (`rocketbox-male-adult-03.vrm`)
 - **Versão do formato:** VRM 0.x
 - **Gênero / estilo:** Masculino (homem mais velho, visual realista)
@@ -161,5 +161,5 @@ Este documento registra a origem, a licença, as permissões verificadas e as ex
 1. Baixe exclusivamente de fonte oficial com licença clara que permita uso em transmissão ao vivo.
 2. Verifique se o modelo não representa personagem de terceiros (anime, jogos ou marcas).
 3. Confira nos metadados GLB (`extensions.VRMC_vrm` ou `extensions.VRM`) se todas as expressões obrigatórias estão presentes: `neutral`, `happy`/`joy`, `sad`/`sorrow`, `angry`, `surprised`/`Surprised`, `relaxed`/`fun`, `blink` e `aa`/`a`.
-4. Só adicione o arquivo `.vrm` em `minha-vtuber/public/avatar/` se a licença permitir redistribuição.
-5. Registre a nova ficha neste documento com data de verificação, autor, links e permissões, atualize `minha-vtuber/src/lib/defaultAvatars.ts` e execute `npx.cmd vitest run src/lib/defaultAvatars.test.ts`.
+4. Só adicione o arquivo `.vrm` em `vtuber-ia/public/avatar/` se a licença permitir redistribuição.
+5. Registre a nova ficha neste documento com data de verificação, autor, links e permissões, atualize `vtuber-ia/src/lib/defaultAvatars.ts` e execute `npx.cmd vitest run src/lib/defaultAvatars.test.ts`.

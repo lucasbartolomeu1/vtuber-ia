@@ -21,14 +21,16 @@ Aplicativo local de **IA VTuber** com avatar 3D em VRM, leitura do chat da Twitc
 
 ## Recursos
 
-- **Avatares VRM 3D:** 5 modelos licenciados inclusos (incluindo avatares femininos, estilizado, masculino jovem e homem mais velho) + importação de `.vrm` local em IndexedDB, lip-sync sincronizado ao áudio, expressões configuráveis e gestos sem câmera.
-- **IA e Voz com reserva automática:** lista ordenada de provedores de LLM (Gemini, Groq, Cerebras, Mistral, OpenRouter, OpenAI-compatível) e TTS (Gemini TTS, Azure, Cartesia, ElevenLabs, Inworld), com **Kokoro local** sempre como último recurso offline.
-- **Chat da Twitch + Microfone (pt-BR):** leitura anônima via WebSocket IRC com reconhecimento de cargos (Streamer, Mod, VIP, Sub/Fundador, Viewer), filtro de bots/comandos e árbitro de prioridades que pausa a escuta enquanto a IA fala.
-- **Personalidades e memórias locais:** editor completo de personalidades com voz e avatar próprios, memórias salvas localmente no navegador (IndexedDB), resumo ao fim da sessão e comando `esquece de mim` no chat.
-- **Segurança:** filtro editável na entrada e antes da voz, proteção contra injeção de prompt, bloqueio de dados pessoais/chaves e botão de parada imediata (`Parar tudo`).
+- **Avatares VRM 3D com presença viva:** 5 modelos licenciados inclusos (femininos, estilizado, masculino jovem e homem mais velho) + importação de `.vrm` local em IndexedDB, lip-sync por visemas reais (`aa`, `ih`, `ou`, `ee`, `oh`), expressões faciais automáticas e mapeáveis, balanço corporal/gesticulação expressiva durante a fala, 11 gestos (também usados em ações espontâneas em repouso), *Thinking Pose*, olhar dinâmico (`vrm.lookAt`), suporte a `.vrma` e Soundboard/SFX.
+- **IA e Voz com streaming e reserva automática:** lista ordenada de provedores grátis (Gemini, Groq, Cerebras, Mistral, OpenRouter, OpenAI-compatível/local) + provedores pagos opcionais **BYOK** desligados por padrão (Anthropic Claude com Prompt Caching via proxy local, OpenAI, Grok e DeepSeek). Na voz: streaming frase a frase com trimming de silêncio, pausas naturais e micro-respiração, fallback entre Gemini TTS, Azure, Cartesia, ElevenLabs e Inworld, e **Kokoro local** sempre como último recurso offline.
+- **Auto-detecção de hardware e perfis recomendados:** detecta CPU, RAM, GPU/VRAM e serviços locais (Kokoro, Ollama, LM Studio, Whisper) e sugere 5 perfis de desempenho — inclusive reservando VRAM para jogos pesados em paralelo e ajustando FPS/escala 3D.
+- **Visão de Tela segura e OBS WebSocket local:** captura de janela específica, Câmera Virtual OBS ou captura direta de fonte via OBS WebSocket v5 (`127.0.0.1`), com máscaras de privacidade, detecção local de mudança (`dHash`), modos Passivo/Proativo e VLM local opcional em 2 estágios.
+- **Chat da Twitch + Microfone com VAD/STT e *barge-in*:** leitura anônima via WebSocket IRC com cargos (Streamer, Mod, VIP, Sub/Fundador, Viewer), filtro de bots/comandos, microfone em pt-BR (Web Speech, Groq Whisper, Whisper local ou Deepgram) com interrupção natural (*barge-in*) opcional e árbitro de prioridades.
+- **Personalidades, camada cognitiva e memórias locais:** editor completo de personalidades, humor contínuo (*Mood Decay*), anti-repetição em pt-BR, resumo *rolling* da live, busca híbrida local (BM25 + trigrams) sobre memórias no IndexedDB e comando `esquece de mim` no chat.
+- **Segurança:** filtro editável na entrada e antes da voz, proteção contra injeção de prompt (inclusive para texto visto na tela), bloqueio de dados pessoais/chaves, proxies travados em `127.0.0.1` e botão de parada imediata (`Parar tudo`).
 - **Modo Palco para OBS:** tela limpa (`?palco=1`) sincronizada em tempo real com fundo verde Chroma Key, cor sólida ou transparente e legendas opcionais.
 
-> **Uso estritamente local:** as chaves de API ficam salvas apenas no navegador (`localStorage`) e nunca são enviadas para o Git. Não hospede este aplicativo na internet.
+> **Uso estritamente local:** o app roda exclusivamente em `127.0.0.1`, as chaves de API ficam salvas apenas no navegador (`localStorage`) e nunca são enviadas para o Git. Não hospede este aplicativo na internet.
 
 ---
 
@@ -69,19 +71,20 @@ chmod +x instalar.sh iniciar.sh
 ./iniciar.sh
 ```
 
-O iniciador sobe juntos o **Kokoro-FastAPI** (`http://localhost:8880/v1`) e o **app** (`http://localhost:5173`), abre o navegador automaticamente e encerra ambos os processos ao fechar.
+O iniciador sobe juntos o **Kokoro-FastAPI** (`http://localhost:8880/v1`, se instalado) e o **app** (`http://localhost:5173`), abre o navegador automaticamente e encerra ambos os processos ao fechar. Em PCs ultra-leves ou com pouco espaço em disco, você pode pular o Kokoro local rodando `.\instalar.bat -SkipKokoro` (Windows) ou `./instalar.sh --sem-kokoro` (Linux).
 
 <details>
 <summary>Espaço em disco e versões fixadas</summary>
 
 | Modo | Download local (ignorado pelo Git) | Espaço aproximado |
 |---|---|---|
-| **GPU NVIDIA (CUDA)** | `minha-vtuber/node_modules/` + `kokoro-fastapi/` (Python 3.12, PyTorch 2.8.0+cu126, Kokoro-82M v1.0) | ~7,7 GB |
-| **Somente CPU** | `minha-vtuber/node_modules/` + `kokoro-fastapi/` (Python 3.12, PyTorch 2.8.0 CPU, Kokoro-82M v1.0) | ~1,5 a 2,5 GB |
+| **GPU NVIDIA (CUDA)** | `vtuber-ia/node_modules/` + `kokoro-fastapi/` (Python 3.12, PyTorch 2.8.0+cu126, Kokoro-82M v1.0) | ~7,7 GB |
+| **Somente CPU** | `vtuber-ia/node_modules/` + `kokoro-fastapi/` (Python 3.12, PyTorch 2.8.0 CPU, Kokoro-82M v1.0) | ~1,5 a 2,5 GB |
+| **Somente nuvem (`-SkipKokoro` / `--sem-kokoro`)** | `vtuber-ia/node_modules/` | ~350 MB |
 
 - **Kokoro-FastAPI:** `v0.10.0` (vozes pt-BR `pf_dora`, `pm_alex`, `pm_santa`)
 - **Python (via `uv`):** `3.12`
-- **Frontend:** versões travadas em `minha-vtuber/package-lock.json`
+- **Frontend:** versões travadas em `vtuber-ia/package-lock.json`
 
 </details>
 

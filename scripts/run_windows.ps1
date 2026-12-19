@@ -1,18 +1,25 @@
 $ErrorActionPreference = 'Stop'
 
 $RootDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$AppDir = Join-Path $RootDir 'minha-vtuber'
+$AppDir = Join-Path $RootDir 'vtuber-ia'
 $KokoroDir = Join-Path $RootDir 'kokoro-fastapi'
 $KokoroPython = Join-Path $KokoroDir '.venv\Scripts\python.exe'
 $DeviceFile = Join-Path $KokoroDir '.vtuber-device'
+$HardwareScript = Join-Path $PSScriptRoot 'detect_hardware.ps1'
 
 if (-not (Test-Path (Join-Path $AppDir 'node_modules'))) {
   Write-Host '[ERRO] Dependencias do app nao encontradas. Execute instalar.bat primeiro.' -ForegroundColor Red
   exit 1
 }
-if (-not (Test-Path $KokoroPython)) {
-  Write-Host '[ERRO] Ambiente do Kokoro-FastAPI nao encontrado. Execute instalar.bat primeiro.' -ForegroundColor Red
-  exit 1
+
+# Atualiza perfil de hardware em segundo plano/nao-fatal antes de abrir o app
+if (Test-Path $HardwareScript) {
+  try { & powershell -NoProfile -ExecutionPolicy Bypass -File $HardwareScript 2>$null | Out-Null } catch {}
+}
+
+$HasKokoro = Test-Path $KokoroPython
+if (-not $HasKokoro) {
+  Write-Host '[INFO] Kokoro-FastAPI local nao instalado. Subindo apenas o aplicativo VTuber (voz em nuvem).' -ForegroundColor Yellow
 }
 
 # Windows Job Object com JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (0x2000):
@@ -169,8 +176,8 @@ function Stop-ProjectOrphanProcesses {
     $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
       $_.ProcessId -ne $PID -and
       $_.CommandLine -and (
-        $_.CommandLine -like "*$KokoroDir*" -or
-        $_.CommandLine -like "*$AppDir*"
+        $_.CommandLine.IndexOf($KokoroDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+        $_.CommandLine.IndexOf($AppDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
       ) -and (
         $_.Name -in @('python.exe', 'pythonw.exe', 'node.exe', 'esbuild.exe', 'uvicorn.exe')
       )
@@ -184,13 +191,15 @@ function Stop-ProjectOrphanProcesses {
 }
 
 try {
-  Write-Host '[1/2] Subindo servidor Kokoro-FastAPI em http://localhost:8880 ...'
-  $kokoroProc = Start-Process -FilePath $KokoroPython `
-    -ArgumentList '-m', 'uvicorn', 'api.src.main:app', '--host', '127.0.0.1', '--port', '8880' `
-    -WorkingDirectory $KokoroDir `
-    -NoNewWindow `
-    -PassThru
-  $null = $processJob.AddProcess($kokoroProc.Handle)
+  if ($HasKokoro) {
+    Write-Host '[1/2] Subindo servidor Kokoro-FastAPI em http://localhost:8880 ...'
+    $kokoroProc = Start-Process -FilePath $KokoroPython `
+      -ArgumentList '-m', 'uvicorn', 'api.src.main:app', '--host', '127.0.0.1', '--port', '8880' `
+      -WorkingDirectory $KokoroDir `
+      -NoNewWindow `
+      -PassThru
+    $null = $processJob.AddProcess($kokoroProc.Handle)
+  }
 
   Write-Host '[2/2] Subindo aplicativo VTuber em http://localhost:5173 ...'
   $appProc = Start-Process -FilePath 'npm.cmd' `
@@ -202,11 +211,11 @@ try {
 
   # Aguardar o app ficar acessivel (ate 45s) e o Kokoro carregar (ate 90s)
   $appReady = $false
-  $kokoroReady = $false
+  $kokoroReady = -not $HasKokoro
   $deadline = (Get-Date).AddSeconds(90)
 
   while ((Get-Date) -lt $deadline) {
-    if ($kokoroProc.HasExited) {
+    if ($HasKokoro -and $kokoroProc -and $kokoroProc.HasExited) {
       Write-Host '[AVISO] O servidor Kokoro encerrou inesperadamente.' -ForegroundColor Yellow
       break
     }

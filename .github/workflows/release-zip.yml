@@ -31,42 +31,53 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: minha-vtuber/package-lock.json
+          cache-dependency-path: vtuber-ia/package-lock.json
 
       - name: Instalar dependências do app
-        working-directory: minha-vtuber
+        working-directory: vtuber-ia
         run: npm ci
 
       - name: Validar build de produção
-        working-directory: minha-vtuber
+        working-directory: vtuber-ia
         run: npm run build
 
       - name: Rodar testes unitários
-        working-directory: minha-vtuber
+        working-directory: vtuber-ia
         run: >
           npx vitest run
           src/components/ChatPanel.controls.test.tsx
           src/components/StageView.test.tsx
           src/lib/arbitrator.test.ts
+          src/lib/audioProsody.test.ts
           src/lib/avatarStorage.test.ts
+          src/lib/budgetPresets.test.ts
+          src/lib/cognitiveEngine.test.ts
           src/lib/defaultAvatars.test.ts
           src/lib/emotionEffectAnchor.test.ts
           src/lib/emotionMapping.test.ts
           src/lib/emotionParser.test.ts
           src/lib/errorMessages.test.ts
+          src/lib/hardwareProfile.test.ts
           src/lib/kizunaBond.test.ts
           src/lib/kizunaStorage.test.ts
           src/lib/kokoroVoices.test.ts
           src/lib/memory.test.ts
+          src/lib/memorySearch.test.ts
+          src/lib/obsWebsocket.test.ts
           src/lib/personalityStorage.test.ts
           src/lib/providerFallback.test.ts
           src/lib/safety.test.ts
+          src/lib/screenVision.test.ts
           src/lib/sentenceSplitter.test.ts
           src/lib/serialTaskQueue.test.ts
+          src/lib/soundboard.test.ts
           src/lib/speechPipeline.test.ts
           src/lib/stageMode.test.ts
+          src/lib/streamingSentenceBuffer.test.ts
           src/lib/twitchChatFilter.test.ts
           src/lib/twitchRoles.test.ts
+          src/lib/visemeLipsync.test.ts
+          src/lib/voiceActivity.test.ts
           src/lib/voiceInput.test.ts
           src/lib/vrmMotionController.test.ts
           src/lib/vrmReactions.test.ts
@@ -110,19 +121,21 @@ jobs:
           mkdir -p "${TARGET_DIR}"
 
           cp README.md LICENSE instalar.bat iniciar.bat instalar.sh iniciar.sh "${TARGET_DIR}/"
-          cp -r scripts docs minha-vtuber "${TARGET_DIR}/"
+          cp -r scripts docs vtuber-ia "${TARGET_DIR}/"
 
           rm -rf \
-            "${TARGET_DIR}/minha-vtuber/node_modules" \
-            "${TARGET_DIR}/minha-vtuber/dist" \
+            "${TARGET_DIR}/vtuber-ia/node_modules" \
+            "${TARGET_DIR}/vtuber-ia/dist" \
             "${TARGET_DIR}/.git" \
             "${TARGET_DIR}/.github" \
             "${TARGET_DIR}/kokoro-fastapi" \
+            "${TARGET_DIR}/modules" \
+            "${TARGET_DIR}/.vtuber-system-profile.json" \
             "${TARGET_DIR}/plano_vtuber_ia.md" \
             "${TARGET_DIR}/PROGRESSO.md"
 
-          find "${TARGET_DIR}" -maxdepth 3 \( -name '.env*' -o -name '*.log' \) -exec rm -rf {} +
-          chmod +x "${TARGET_DIR}/instalar.sh" "${TARGET_DIR}/iniciar.sh"
+          find "${TARGET_DIR}" \( -name '.env*' -o -name '*.log' \) -exec rm -rf {} +
+          chmod +x "${TARGET_DIR}/instalar.sh" "${TARGET_DIR}/iniciar.sh" "${TARGET_DIR}/scripts/detect_hardware.sh"
 
           OUT_DIR="${RUNNER_TEMP}/release-assets"
           mkdir -p "${OUT_DIR}"

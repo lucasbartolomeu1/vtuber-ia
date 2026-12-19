@@ -7,7 +7,19 @@ KOKORO_TARBALL_URL="https://github.com/remsky/Kokoro-FastAPI/archive/refs/tags/$
 PYTHON_VERSION="3.12"
 KOKORO_DIR="$ROOT_DIR/kokoro-fastapi"
 KOKORO_VERSION_FILE="$KOKORO_DIR/.vtuber-kokoro-version"
-APP_DIR="$ROOT_DIR/minha-vtuber"
+APP_DIR="$ROOT_DIR/vtuber-ia"
+MODULES_DIR="$ROOT_DIR/modules"
+HARDWARE_SCRIPT="$ROOT_DIR/scripts/detect_hardware.sh"
+SYSTEM_PROFILE_FILE="$ROOT_DIR/.vtuber-system-profile.json"
+
+SKIP_KOKORO=0
+for arg in "$@"; do
+  case "$arg" in
+    --sem-kokoro|--skip-kokoro)
+      SKIP_KOKORO=1
+      ;;
+  esac
+done
 
 echo "========================================================"
 echo "  Instalador portátil - IA VTuber (Linux)"
@@ -17,6 +29,33 @@ echo "Pasta do projeto: $ROOT_DIR"
 echo "Versão fixada do Kokoro-FastAPI: $KOKORO_TAG (Python $PYTHON_VERSION)"
 echo ""
 
+# Garante pasta modular (sem instalar módulos pesados por padrão)
+mkdir -p "$MODULES_DIR"
+
+# Detecta hardware (não-fatal)
+DISK_FREE_GB=""
+if [ -f "$HARDWARE_SCRIPT" ]; then
+  bash "$HARDWARE_SCRIPT" >/dev/null 2>&1 || true
+  if [ -f "$SYSTEM_PROFILE_FILE" ]; then
+    DISK_FREE_GB="$(grep -oE '"diskFreeGb":[[:space:]]*[0-9.]+' "$SYSTEM_PROFILE_FILE" | head -n 1 | awk -F: '{gsub(/[[:space:]]/, "", $2); print $2}' || true)"
+    CPU_SUMMARY="$(grep -oE '"model":[[:space:]]*"[^"]*"' "$SYSTEM_PROFILE_FILE" | head -n 1 | sed 's/.*"model":[[:space:]]*"//;s/"$//' || true)"
+    RAM_SUMMARY="$(grep -oE '"totalGb":[[:space:]]*[0-9.]+' "$SYSTEM_PROFILE_FILE" | head -n 1 | awk -F: '{gsub(/[[:space:]]/, "", $2); print $2}' || true)"
+    echo "[HARDWARE] CPU: ${CPU_SUMMARY:-Desconhecido} | RAM: ${RAM_SUMMARY:-?} GB | Disco livre: ${DISK_FREE_GB:-?} GB"
+    echo ""
+  fi
+fi
+
+if [ "$SKIP_KOKORO" -eq 0 ] && [ -n "$DISK_FREE_GB" ]; then
+  LOW_DISK="$(awk -v d="$DISK_FREE_GB" 'BEGIN { print (d > 0 && d < 5.0) ? 1 : 0 }')"
+  if [ "$LOW_DISK" -eq 1 ]; then
+    echo "[AVISO] Espaço livre em disco baixo (${DISK_FREE_GB} GB). O Kokoro-FastAPI local precisa de cerca de 4-5 GB."
+    read -r -p "Deseja pular a instalação do Kokoro local e usar voz em nuvem? (s/N): " CONFIRM_SKIP
+    if [[ "$CONFIRM_SKIP" =~ ^[Ss]$ ]]; then
+      SKIP_KOKORO=1
+    fi
+  fi
+fi
+
 # Garante ~/.local/bin no PATH para o uv
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -25,9 +64,11 @@ MISSING=()
 if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
   MISSING+=("nodejs/npm")
 fi
-command -v uv >/dev/null 2>&1 || MISSING+=("uv")
-command -v curl >/dev/null 2>&1 || MISSING+=("curl")
-command -v tar >/dev/null 2>&1 || MISSING+=("tar")
+if [ "$SKIP_KOKORO" -eq 0 ]; then
+  command -v uv >/dev/null 2>&1 || MISSING+=("uv")
+  command -v curl >/dev/null 2>&1 || MISSING+=("curl")
+  command -v tar >/dev/null 2>&1 || MISSING+=("tar")
+fi
 
 if [ "${#MISSING[@]}" -gt 0 ]; then
   echo "[!] Pré-requisitos faltando no sistema: ${MISSING[*]}"
@@ -69,6 +110,21 @@ if [ -f "package-lock.json" ] && [ ! -d "node_modules" ]; then
   npm ci
 else
   npm install
+fi
+
+if [ "$SKIP_KOKORO" -eq 1 ]; then
+  echo ""
+  echo "[INFO] Instalação do Kokoro-FastAPI local pulada (--sem-kokoro ou espaço em disco)."
+  echo "       Você poderá usar voz em nuvem ou rodar ./instalar.sh depois para adicionar o Kokoro."
+  if [ -f "$HARDWARE_SCRIPT" ]; then
+    bash "$HARDWARE_SCRIPT" >/dev/null 2>&1 || true
+  fi
+  echo ""
+  echo "========================================================"
+  echo "  Instalação concluída com sucesso! (sem Kokoro local)"
+  echo "  Para iniciar o app, execute: ./iniciar.sh"
+  echo "========================================================"
+  exit 0
 fi
 
 # 3. Baixar Kokoro-FastAPI na versão fixada
@@ -159,6 +215,10 @@ echo ""
 echo "[4/4] Baixando modelo Kokoro-82M v1.0 e vozes (inclui pf_dora pt-BR)..."
 rm -f "$KOKORO_DIR/api/src/models/v1_0"/*.download
 PYTHONUTF8=1 .venv/bin/python docker/scripts/download_model.py --output api/src/models/v1_0
+
+if [ -f "$HARDWARE_SCRIPT" ]; then
+  bash "$HARDWARE_SCRIPT" >/dev/null 2>&1 || true
+fi
 
 echo ""
 echo "========================================================"

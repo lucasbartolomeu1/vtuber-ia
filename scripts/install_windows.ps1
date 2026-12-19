@@ -1,8 +1,15 @@
+param(
+  [switch]$SkipKokoro
+)
+
 $ErrorActionPreference = 'Stop'
 
 $RootDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$AppDir = Join-Path $RootDir 'minha-vtuber'
+$AppDir = Join-Path $RootDir 'vtuber-ia'
 $KokoroDir = Join-Path $RootDir 'kokoro-fastapi'
+$ModulesDir = Join-Path $RootDir 'modules'
+$HardwareScript = Join-Path $PSScriptRoot 'detect_hardware.ps1'
+$SystemProfilePath = Join-Path $RootDir '.vtuber-system-profile.json'
 
 $KokoroTag = 'v0.10.0'
 $KokoroZipUrl = "https://github.com/remsky/Kokoro-FastAPI/archive/refs/tags/$KokoroTag.zip"
@@ -16,6 +23,42 @@ Write-Host "Pasta do projeto: $RootDir"
 Write-Host "Kokoro-FastAPI fixado em: $KokoroTag (Python $PythonVersion)"
 Write-Host ''
 
+# Garantir pasta modular (sem instalar modulos pesados por padrao)
+if (-not (Test-Path $ModulesDir)) {
+  New-Item -ItemType Directory -Path $ModulesDir -Force | Out-Null
+}
+
+# Coletar perfil de hardware (nao-fatal)
+$detectedDiskFreeGb = $null
+if (Test-Path $HardwareScript) {
+  try {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $HardwareScript 2>$null | Out-Null
+    if (Test-Path $SystemProfilePath) {
+      $hw = Get-Content -Path $SystemProfilePath -Raw | ConvertFrom-Json
+      $gpuSummary = 'Nenhuma GPU dedicada detectada'
+      if ($hw.gpus -and $hw.gpus.Count -gt 0) {
+        $primaryGpu = $hw.gpus[0]
+        $gpuSummary = "$($primaryGpu.name) ($($primaryGpu.vramGb) GB VRAM)"
+      }
+      Write-Host "[HARDWARE] CPU: $($hw.cpu.model) ($($hw.cpu.cores)c/$($hw.cpu.threads)t) | RAM: $($hw.ram.totalGb) GB | Disco livre: $($hw.diskFreeGb) GB" -ForegroundColor DarkCyan
+      Write-Host "[HARDWARE] GPU: $gpuSummary" -ForegroundColor DarkCyan
+      Write-Host ''
+      $detectedDiskFreeGb = [double]$hw.diskFreeGb
+    }
+  } catch {
+    # Coleta de hardware e opcional
+  }
+}
+
+$installKokoro = -not $SkipKokoro
+if ($installKokoro -and $null -ne $detectedDiskFreeGb -and $detectedDiskFreeGb -gt 0 -and $detectedDiskFreeGb -lt 5.0) {
+  Write-Host "[AVISO] Espaco livre em disco baixo ($detectedDiskFreeGb GB). O Kokoro-FastAPI local precisa de cerca de 4-5 GB." -ForegroundColor Yellow
+  $skipConfirm = Read-Host 'Deseja pular a instalacao do Kokoro local e usar voz em nuvem? (S/N)'
+  if ($skipConfirm -in @('S', 's', 'SIM', 'sim')) {
+    $installKokoro = $false
+  }
+}
+
 # Garantir ~/.local/bin no PATH para localizar o uv
 $LocalBin = Join-Path $env:USERPROFILE '.local\bin'
 if ((Test-Path $LocalBin) -and ($env:PATH -notlike "*$LocalBin*")) {
@@ -25,7 +68,7 @@ if ((Test-Path $LocalBin) -and ($env:PATH -notlike "*$LocalBin*")) {
 # 1. Verificar pre-requisitos do sistema
 $missing = @()
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { $missing += 'Node.js' }
-if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { $missing += 'uv' }
+if ($installKokoro -and (-not (Get-Command uv -ErrorAction SilentlyContinue))) { $missing += 'uv' }
 
 if ($missing.Count -gt 0) {
   Write-Host "[!] Pre-requisitos faltando no sistema: $($missing -join ', ')" -ForegroundColor Yellow
@@ -55,7 +98,7 @@ if ($missing.Count -gt 0) {
 
 # 2. Instalar dependencias do app React/VRM
 Write-Host ''
-Write-Host '[1/4] Instalando dependencias do app (minha-vtuber)...' -ForegroundColor Cyan
+Write-Host '[1/4] Instalando dependencias do app (vtuber-ia)...' -ForegroundColor Cyan
 Push-Location $AppDir
 try {
   if ((Test-Path 'package-lock.json') -and (-not (Test-Path 'node_modules'))) {
@@ -66,6 +109,21 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar dependencias npm do app.' }
 } finally {
   Pop-Location
+}
+
+if (-not $installKokoro) {
+  Write-Host ''
+  Write-Host '[INFO] Instalacao do Kokoro-FastAPI local pulada (-SkipKokoro ou espaco em disco).' -ForegroundColor Yellow
+  Write-Host '       Voce podera usar voz em nuvem ou rodar instalar.bat depois para adicionar o Kokoro.' -ForegroundColor Yellow
+  if (Test-Path $HardwareScript) {
+    try { & powershell -NoProfile -ExecutionPolicy Bypass -File $HardwareScript 2>$null | Out-Null } catch {}
+  }
+  Write-Host ''
+  Write-Host '========================================================' -ForegroundColor Green
+  Write-Host '  Instalacao concluida com sucesso! (sem Kokoro local)' -ForegroundColor Green
+  Write-Host '  Para iniciar o app, execute: iniciar.bat' -ForegroundColor Green
+  Write-Host '========================================================' -ForegroundColor Green
+  exit 0
 }
 
 # 3. Baixar Kokoro-FastAPI na versao fixada dentro do projeto (ignorado pelo Git)
@@ -195,6 +253,10 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Falha ao baixar o modelo Kokoro-82M v1.0.' }
 } finally {
   Pop-Location
+}
+
+if (Test-Path $HardwareScript) {
+  try { & powershell -NoProfile -ExecutionPolicy Bypass -File $HardwareScript 2>$null | Out-Null } catch {}
 }
 
 Write-Host ''

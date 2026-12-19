@@ -14,6 +14,10 @@ dist-ssr/
 kokoro-fastapi/
 .tmp-kokoro-*/
 
+# Perfil de hardware detectado localmente e módulos opcionais
+.vtuber-system-profile.json
+modules/
+
 # Logs
 logs/
 *.log
@@ -37,3 +41,5 @@ PROGRESSO.md
 # Pacotes de release baixados localmente
 ia-vtuber-*.zip
 ia-vtuber-*.zip.sha256
+*.zip
+*.sha256
