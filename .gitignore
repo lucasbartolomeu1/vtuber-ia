@@ -33,3 +33,7 @@ Thumbs.db
 # Planejamento e notas pessoais locais (não versionados no repositório público)
 plano_vtuber_ia.md
 PROGRESSO.md
+
+# Pacotes de release baixados localmente
+ia-vtuber-*.zip
+ia-vtuber-*.zip.sha256

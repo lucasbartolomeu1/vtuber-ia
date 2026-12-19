@@ -53,7 +53,7 @@ chmod +x instalar.sh iniciar.sh
 **Windows:**
 
 ```powershell
-git clone <URL-do-repositorio>
+git clone https://github.com/lucasbartolomeu1/vtuber-ia.git
 cd vtuber-ia
 .\instalar.bat
 .\iniciar.bat
@@ -62,7 +62,7 @@ cd vtuber-ia
 **Linux:**
 
 ```bash
-git clone <URL-do-repositorio>
+git clone https://github.com/lucasbartolomeu1/vtuber-ia.git
 cd vtuber-ia
 chmod +x instalar.sh iniciar.sh
 ./instalar.sh
@@ -121,7 +121,8 @@ Deixe o **Painel de controle** aberto no **Google Chrome** (`http://localhost:51
 
 ---
 
-## Documentação adicional
+## Documentação e licença
 
+- **Licença do código:** [MIT](LICENSE) *(os avatares VRM inclusos seguem suas respectivas licenças oficiais)*
 - **Licenças e créditos dos avatares padrão:** [`docs/licencas-avatares.md`](docs/licencas-avatares.md)
 - **Comparativo de provedores de voz (TTS):** [`docs/provedores-tts.md`](docs/provedores-tts.md)

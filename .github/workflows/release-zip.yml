@@ -109,7 +109,7 @@ jobs:
           TARGET_DIR="${STAGE_ROOT}/${PACKAGE_DIR}"
           mkdir -p "${TARGET_DIR}"
 
-          cp README.md instalar.bat iniciar.bat instalar.sh iniciar.sh "${TARGET_DIR}/"
+          cp README.md LICENSE instalar.bat iniciar.bat instalar.sh iniciar.sh "${TARGET_DIR}/"
           cp -r scripts docs minha-vtuber "${TARGET_DIR}/"
 
           rm -rf \
