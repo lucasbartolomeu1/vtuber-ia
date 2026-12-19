@@ -1,0 +1,176 @@
+name: Release ZIP
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versão da release (ex.: v1.0.0). Opcional.'
+        required: false
+        type: string
+      draft:
+        description: 'Criar como rascunho (draft)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v7
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: minha-vtuber/package-lock.json
+
+      - name: Instalar dependências do app
+        working-directory: minha-vtuber
+        run: npm ci
+
+      - name: Validar build de produção
+        working-directory: minha-vtuber
+        run: npm run build
+
+      - name: Rodar testes unitários
+        working-directory: minha-vtuber
+        run: >
+          npx vitest run
+          src/components/ChatPanel.controls.test.tsx
+          src/components/StageView.test.tsx
+          src/lib/arbitrator.test.ts
+          src/lib/avatarStorage.test.ts
+          src/lib/defaultAvatars.test.ts
+          src/lib/emotionEffectAnchor.test.ts
+          src/lib/emotionMapping.test.ts
+          src/lib/emotionParser.test.ts
+          src/lib/errorMessages.test.ts
+          src/lib/kizunaBond.test.ts
+          src/lib/kizunaStorage.test.ts
+          src/lib/kokoroVoices.test.ts
+          src/lib/memory.test.ts
+          src/lib/personalityStorage.test.ts
+          src/lib/providerFallback.test.ts
+          src/lib/safety.test.ts
+          src/lib/sentenceSplitter.test.ts
+          src/lib/serialTaskQueue.test.ts
+          src/lib/speechPipeline.test.ts
+          src/lib/stageMode.test.ts
+          src/lib/twitchChatFilter.test.ts
+          src/lib/twitchRoles.test.ts
+          src/lib/voiceInput.test.ts
+          src/lib/vrmMotionController.test.ts
+          src/lib/vrmReactions.test.ts
+          src/services/twitch/twitchService.test.ts
+
+      - name: Definir versão e metadados da release
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            VERSION="${GITHUB_REF_NAME}"
+            IS_DRAFT="false"
+          else
+            if [ -n "${INPUT_VERSION}" ]; then
+              VERSION="${INPUT_VERSION}"
+            else
+              VERSION="v0.0.0-manual-${GITHUB_RUN_NUMBER}"
+            fi
+            if [ "${INPUT_DRAFT}" = "false" ]; then
+              IS_DRAFT="false"
+            else
+              IS_DRAFT="true"
+            fi
+          fi
+          if ! [[ "${VERSION}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "Versão inválida: ${VERSION}" >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "draft=${IS_DRAFT}" >> "$GITHUB_OUTPUT"
+
+      - name: Empacotar ZIP portátil e gerar SHA-256
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          PACKAGE_DIR="ia-vtuber-${VERSION}"
+          STAGE_ROOT="$(mktemp -d)"
+          TARGET_DIR="${STAGE_ROOT}/${PACKAGE_DIR}"
+          mkdir -p "${TARGET_DIR}"
+
+          cp README.md instalar.bat iniciar.bat instalar.sh iniciar.sh "${TARGET_DIR}/"
+          cp -r scripts docs minha-vtuber "${TARGET_DIR}/"
+
+          rm -rf \
+            "${TARGET_DIR}/minha-vtuber/node_modules" \
+            "${TARGET_DIR}/minha-vtuber/dist" \
+            "${TARGET_DIR}/.git" \
+            "${TARGET_DIR}/.github" \
+            "${TARGET_DIR}/kokoro-fastapi" \
+            "${TARGET_DIR}/plano_vtuber_ia.md" \
+            "${TARGET_DIR}/PROGRESSO.md"
+
+          find "${TARGET_DIR}" -maxdepth 3 \( -name '.env*' -o -name '*.log' \) -exec rm -rf {} +
+          chmod +x "${TARGET_DIR}/instalar.sh" "${TARGET_DIR}/iniciar.sh"
+
+          OUT_DIR="${RUNNER_TEMP}/release-assets"
+          mkdir -p "${OUT_DIR}"
+          ZIP_NAME="${PACKAGE_DIR}.zip"
+
+          (cd "${STAGE_ROOT}" && zip -rq "${OUT_DIR}/${ZIP_NAME}" "${PACKAGE_DIR}")
+          (cd "${OUT_DIR}" && sha256sum "${ZIP_NAME}" > "${ZIP_NAME}.sha256")
+
+          rm -rf "${STAGE_ROOT}"
+          echo "OUT_DIR=${OUT_DIR}" >> "$GITHUB_ENV"
+          echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
+
+      - name: Publicar GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          IS_DRAFT: ${{ steps.meta.outputs.draft }}
+        run: |
+          NOTES=$(cat <<'EOF'
+          ## IA VTuber (${VERSION})
+
+          Pacote portátil pronto para uso local (não exige Git instalado).
+
+          ### Como instalar
+          1. Baixe e extraia o arquivo `.zip` abaixo.
+          2. **Windows:** execute `instalar.bat` e depois `iniciar.bat`.
+          3. **Linux:** execute `chmod +x instalar.sh iniciar.sh && ./instalar.sh && ./iniciar.sh`.
+
+          Verifique a integridade opcionalmente com o arquivo `.sha256`.
+          EOF
+          )
+          NOTES="${NOTES//\$\{VERSION\}/$VERSION}"
+
+          EXTRA_ARGS=()
+          if [ "${IS_DRAFT}" = "true" ]; then
+            EXTRA_ARGS+=(--draft)
+          fi
+
+          if gh release view "${VERSION}" >/dev/null 2>&1; then
+            gh release upload "${VERSION}" \
+              "${OUT_DIR}/${ZIP_NAME}" \
+              "${OUT_DIR}/${ZIP_NAME}.sha256" \
+              --clobber
+          else
+            gh release create "${VERSION}" \
+              "${OUT_DIR}/${ZIP_NAME}" \
+              "${OUT_DIR}/${ZIP_NAME}.sha256" \
+              --title "IA VTuber ${VERSION}" \
+              --notes "${NOTES}" \
+              "${EXTRA_ARGS[@]}"
+          fi

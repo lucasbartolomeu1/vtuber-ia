@@ -1,0 +1,35 @@
+# Segredos e variáveis de ambiente (chaves de API nunca vão para o Git)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Dependências e builds
+node_modules/
+dist/
+dist-ssr/
+
+# Kokoro-FastAPI local (baixado pelo instalador, com modelo e venv)
+kokoro-fastapi/
+.tmp-kokoro-*/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Arquivos locais e de sistema
+*.local
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Planejamento e notas pessoais locais (não versionados no repositório público)
+plano_vtuber_ia.md
+PROGRESSO.md
