@@ -660,6 +660,7 @@ export async function runLlmWithFallback({
       };
     } catch (error) {
       primaryAttemptActive = false;
+      let finalError: unknown = error;
       // If the chosen model was removed/deprecated, try once with the provider's safe default model
       const defaultModel = getDefaultLlmModel(provider.id);
       if (
@@ -698,11 +699,11 @@ export async function runLlmWithFallback({
           };
         } catch (fallbackErr) {
           fallbackAttemptActive = false;
-          error = fallbackErr;
+          finalError = fallbackErr;
         }
       }
 
-      const errorKind = classifyProviderError(error);
+      const errorKind = classifyProviderError(finalError);
       const reason = formatSwitchReason(provider.label, errorKind);
       const until = computeCooldownUntil(provider.id, errorKind, nowMs);
       nextCooldowns[provider.id] = {

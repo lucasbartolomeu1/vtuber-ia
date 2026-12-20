@@ -71,10 +71,22 @@ export function useArbitrator({
   processVisionChat,
 }: UseArbitratorParams) {
   const [queue, setQueue] = useState<ArbitratorQueueItem[]>([]);
+  const [prevMode, setPrevMode] = useState<ArbitratorMode>(mode);
   const [dispatchTick, setDispatchTick] = useState(0);
   const dispatchingRef = useRef(false);
   const itemCounterRef = useRef(0);
   const lastActivityAtRef = useRef(0);
+
+  // Drop disallowed queued items immediately when switching modes (e.g. switching to streamer-only).
+  if (prevMode !== mode) {
+    setPrevMode(mode);
+    setQueue((prev) => {
+      const next = prev.filter((item) =>
+        isSourceAllowedInMode(item.source, mode, false),
+      );
+      return next.length === prev.length ? prev : next;
+    });
+  }
 
   const markActivity = useCallback(() => {
     lastActivityAtRef.current = Date.now();
@@ -86,16 +98,6 @@ export function useArbitrator({
       lastActivityAtRef.current = Date.now();
     }
   }, [isProcessing, isSpeaking, isStreamerSpeaking]);
-
-  // Drop disallowed queued items immediately when switching modes (e.g. switching to streamer-only).
-  useEffect(() => {
-    setQueue((prev) => {
-      const next = prev.filter((item) =>
-        isSourceAllowedInMode(item.source, mode, false),
-      );
-      return next.length === prev.length ? prev : next;
-    });
-  }, [mode]);
 
   const nextId = useCallback((prefix: string) => {
     itemCounterRef.current += 1;
@@ -224,7 +226,9 @@ export function useArbitrator({
 
     dispatchingRef.current = true;
     lastActivityAtRef.current = Date.now();
-    setQueue(remaining);
+    queueMicrotask(() => {
+      setQueue(remaining);
+    });
 
     const runPromise =
       nextItem.source === 'screen_vision' &&

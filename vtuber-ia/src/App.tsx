@@ -41,7 +41,7 @@ import {
   type SafetyLogEntry,
 } from './lib/safety';
 import { shouldAttachVisionToText } from './lib/screenVision';
-import { isForgetMeRequest } from './lib/memorySafety';
+import { isForgetMeRequest, normalizeViewerLogin } from './lib/memorySafety';
 import type { SessionTranscriptTurn } from './lib/memoryStorage';
 import { matchKeyboardShortcut } from './lib/keyboardShortcuts';
 import {
@@ -134,9 +134,14 @@ function ControlPanelApp() {
     selectedAvatarId: settingsHook.settings.visual.avatarId,
     onSelectAvatarId: settingsHook.updateVisualAvatarId,
   });
+  const {
+    updateLLMPersonalityId,
+    updateArbitratorMuted,
+    updateArbitratorMode,
+  } = settingsHook;
   const handleSelectCustomPersonality = useCallback(() => {
-    settingsHook.updateLLMPersonalityId(CUSTOM_PERSONALITY_ID);
-  }, [settingsHook.updateLLMPersonalityId]);
+    updateLLMPersonalityId(CUSTOM_PERSONALITY_ID);
+  }, [updateLLMPersonalityId]);
   const personalitiesManager = usePersonalities({
     activePersonalityId: settingsHook.settings.llm.personalityId,
     storedAvatars: avatarLibrary.storedAvatars,
@@ -150,13 +155,12 @@ function ControlPanelApp() {
       : `avatar/${avatarLibrary.activeAvatarId}`;
   const combinedWarning =
     avatarLibrary.avatarWarning || personalitiesManager.personalityWarning;
+  const { clearAvatarWarning } = avatarLibrary;
+  const { clearPersonalityWarning } = personalitiesManager;
   const handleClearCombinedWarning = useCallback(() => {
-    avatarLibrary.clearAvatarWarning();
-    personalitiesManager.clearPersonalityWarning();
-  }, [
-    avatarLibrary.clearAvatarWarning,
-    personalitiesManager.clearPersonalityWarning,
-  ]);
+    clearAvatarWarning();
+    clearPersonalityWarning();
+  }, [clearAvatarWarning, clearPersonalityWarning]);
   const {
     play,
     preload,
@@ -220,7 +224,9 @@ function ControlPanelApp() {
     };
   }, []);
   const isSpeakingRef = useRef(isSpeaking);
-  isSpeakingRef.current = isSpeaking;
+  useEffect(() => {
+    isSpeakingRef.current = isSpeaking;
+  }, [isSpeaking]);
   const pendingSpeechScreenplayRef = useRef<ScreenplayLike | null>(null);
   const { openai: openAiKey = '', gemini: geminiKey = '' } =
     settingsHook.settings.llm.apiKeys;
@@ -609,6 +615,7 @@ function ControlPanelApp() {
     lastError,
     clearError,
     clearMessages,
+    forgetViewerContext,
     cancelSpeech,
     processChat,
     processVisionChat,
@@ -673,8 +680,10 @@ function ControlPanelApp() {
     knownSecrets,
   });
 
-  getMemoryPromptBridgeRef.current = memoryManager.buildMemoryPromptForTurn;
-  recordSessionTurnBridgeRef.current = memoryManager.recordSessionTurn;
+  useEffect(() => {
+    getMemoryPromptBridgeRef.current = memoryManager.buildMemoryPromptForTurn;
+    recordSessionTurnBridgeRef.current = memoryManager.recordSessionTurn;
+  }, [memoryManager.buildMemoryPromptForTurn, memoryManager.recordSessionTurn]);
 
   const handleEndSession = useCallback(() => {
     void memoryManager.endSession();
@@ -731,18 +740,18 @@ function ControlPanelApp() {
     if (nextMuted) {
       handleSkipSpeech();
     }
-    settingsHook.updateArbitratorMuted(nextMuted);
+    updateArbitratorMuted(nextMuted);
   }, [
     handleSkipSpeech,
     settingsHook.settings.arbitrator.muted,
-    settingsHook.updateArbitratorMuted,
+    updateArbitratorMuted,
   ]);
 
   const handleArbitratorModeChange = useCallback(
     (nextMode: ArbitratorMode) => {
-      settingsHook.updateArbitratorMode(nextMode);
+      updateArbitratorMode(nextMode);
     },
-    [settingsHook.updateArbitratorMode],
+    [updateArbitratorMode],
   );
 
   const arbitrator = useArbitrator({
@@ -760,7 +769,9 @@ function ControlPanelApp() {
     processVisionChat,
   });
 
-  enqueueScreenVisionBridgeRef.current = arbitrator.enqueueScreenVision;
+  useEffect(() => {
+    enqueueScreenVisionBridgeRef.current = arbitrator.enqueueScreenVision;
+  }, [arbitrator.enqueueScreenVision]);
 
   const handleSend = useCallback(
     (text: string) => {
@@ -966,10 +977,23 @@ function ControlPanelApp() {
     (comment: TwitchChatMessage) => {
       if (emergencyStopped) return;
 
-      // Viewer privacy opt-out: "esquece de mim" erases all saved memories of this Twitch username
+      // Viewer privacy opt-out: "esquece de mim" erases all saved memories, context, and logs of this Twitch username
       if (isForgetMeRequest(comment.userComment)) {
         const viewerLogin = comment.userLogin || comment.userName;
+        const normalizedViewer = normalizeViewerLogin(viewerLogin);
+        const normalizedDisplay = normalizeViewerLogin(comment.userName);
         void memoryManager.forgetViewerFromChat(viewerLogin);
+        forgetViewerContext(viewerLogin);
+        setSafetyLogs((prev) =>
+          prev.filter((entry) => {
+            const entryAuthor = normalizeViewerLogin(entry.authorName);
+            return (
+              !entryAuthor ||
+              (entryAuthor !== normalizedViewer &&
+                entryAuthor !== normalizedDisplay)
+            );
+          }),
+        );
         return;
       }
 
@@ -1007,10 +1031,12 @@ function ControlPanelApp() {
     [
       emergencyStopped,
       enqueueTwitchComments,
+      forgetViewerContext,
       memoryManager,
       recordBondMessage,
       recordSafetyLog,
       settingsHook.settings.safety,
+      triggerChatLookAt,
     ],
   );
 

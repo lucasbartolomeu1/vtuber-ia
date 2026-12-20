@@ -38,10 +38,12 @@ export function useKokoroVoices(
     if (!enabled) return;
 
     const controller = new AbortController();
-    setIsLoading(true);
-    setError(null);
 
     void (async () => {
+      await Promise.resolve();
+      if (controller.signal.aborted) return;
+      setIsLoading(true);
+      setError(null);
       try {
         const response = await fetch(voicesUrl, {
           method: 'GET',

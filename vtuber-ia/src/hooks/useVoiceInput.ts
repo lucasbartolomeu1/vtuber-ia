@@ -565,7 +565,7 @@ export function useVoiceInput({
         }
       }
     })();
-  }, [clearTimer, endContinuous, ensureSession, handleError]);
+  }, [clearTimer, endContinuous, ensureSession, handleError, scheduleListen, updateUserSpeaking]);
   useLayoutEffect(() => {
     listenRef.current = listen;
   }, [listen]);

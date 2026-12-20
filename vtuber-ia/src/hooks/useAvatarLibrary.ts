@@ -29,7 +29,7 @@ export function useAvatarLibrary({
   );
   const [isLoaded, setIsLoaded] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  const [activeAvatarUrl, setActiveAvatarUrl] = useState<string>(
+  const [customAvatarUrl, setCustomAvatarUrl] = useState<string>(
     DEFAULT_AVATAR_URL,
   );
   const [avatarWarning, setAvatarWarning] = useState<string | null>(null);
@@ -42,16 +42,18 @@ export function useAvatarLibrary({
     }
   }, []);
 
-  const refreshAvatars = useCallback(async () => {
-    const items = await listStoredAvatars();
-    setStoredAvatars(items);
-    setIsLoaded(true);
-    return items;
-  }, []);
-
   useEffect(() => {
-    void refreshAvatars();
-  }, [refreshAvatars]);
+    let cancelled = false;
+    void (async () => {
+      const items = await listStoredAvatars();
+      if (cancelled) return;
+      setStoredAvatars(items);
+      setIsLoaded(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -67,7 +69,6 @@ export function useAvatarLibrary({
     const builtIn = getBuiltInAvatarById(effectiveId);
     if (builtIn) {
       revokeObjectUrl();
-      setActiveAvatarUrl(getBuiltInAvatarUrl(builtIn));
       return;
     }
 
@@ -77,7 +78,7 @@ export function useAvatarLibrary({
 
       if (!record?.blob) {
         revokeObjectUrl();
-        setActiveAvatarUrl(DEFAULT_AVATAR_URL);
+        setCustomAvatarUrl(DEFAULT_AVATAR_URL);
         setAvatarWarning(
           'O avatar salvo não foi encontrado neste navegador. Usando o avatar padrão (Miko).',
         );
@@ -88,7 +89,7 @@ export function useAvatarLibrary({
       const nextUrl = URL.createObjectURL(record.blob);
       revokeObjectUrl();
       objectUrlRef.current = nextUrl;
-      setActiveAvatarUrl(nextUrl);
+      setCustomAvatarUrl(nextUrl);
     })();
 
     return () => {
@@ -102,6 +103,10 @@ export function useAvatarLibrary({
     () => getBuiltInAvatarById(effectiveAvatarId) ?? null,
     [effectiveAvatarId],
   );
+
+  const activeAvatarUrl = activeBuiltInAvatar
+    ? getBuiltInAvatarUrl(activeBuiltInAvatar)
+    : customAvatarUrl;
 
   const activeAvatarMeta = useMemo(
     () =>

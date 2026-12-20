@@ -64,10 +64,12 @@ describe('VoiceInputControl', () => {
     act(() => optionsButton?.click());
     expect(menu()).not.toBeNull();
 
-    act(() => modeItem('継続して会話')?.click());
+    act(() => modeItem('Conversa contínua')?.click());
     expect(menu()).not.toBeNull();
-    expect(modeItem('継続して会話')?.getAttribute('aria-checked')).toBe('true');
-    expect(modeItem('一回だけ')?.getAttribute('aria-checked')).toBe('false');
+    expect(modeItem('Conversa contínua')?.getAttribute('aria-checked')).toBe(
+      'true',
+    );
+    expect(modeItem('Uma vez')?.getAttribute('aria-checked')).toBe('false');
 
     act(() => {
       document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
@@ -81,7 +83,7 @@ describe('VoiceInputControl', () => {
         .querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')
         ?.click(),
     );
-    act(() => modeItem('ローカルサーバー')?.click());
+    act(() => modeItem('Servidor local')?.click());
     const inputFor = (label: string) => {
       const element = Array.from(container.querySelectorAll('label')).find(
         (item) => item.textContent === label,
@@ -90,14 +92,14 @@ describe('VoiceInputControl', () => {
         `[id="${element?.htmlFor}"]`,
       )!;
     };
-    const url = inputFor('サーバー URL');
+    const url = inputFor('URL do servidor');
     expect(url.value).toBe('');
     expect(url.placeholder).toBe('http://127.0.0.1:8080');
-    expect(inputFor('モデル（任意）').value).toBe('');
-    expect(inputFor('API キー（任意）').type).toBe('password');
+    expect(inputFor('Modelo (opcional)').value).toBe('');
+    expect(inputFor('Chave de API (opcional)').type).toBe('password');
     const preset = container.querySelector('select')!;
     expect(Array.from(preset.options).map((option) => option.text)).toEqual([
-      '手動入力',
+      'Manual',
       'speech.cpp',
     ]);
     act(() => {
@@ -109,7 +111,7 @@ describe('VoiceInputControl', () => {
       'http://127.0.0.1:8080/v1/audio/transcriptions',
     );
     expect(container.textContent).toContain(window.location.origin);
-    expect(container.textContent).toContain('プルリクエスト');
+    expect(container.textContent).toContain('Apenas servidores verificados');
     const editUrl = (value: string) =>
       act(() => {
         Object.getOwnPropertyDescriptor(
@@ -124,9 +126,9 @@ describe('VoiceInputControl', () => {
       'http://localhost:9000/v1/audio/transcriptions',
     );
     editUrl('invalid');
-    expect(container.textContent).toContain('無効な URL');
-    act(() => modeItem('OpenAI の API キー')?.click());
+    expect(container.textContent).toContain('URL inválida');
+    act(() => modeItem('OpenAI')?.click());
     expect(container.querySelector('select')).toBeNull();
-    expect(container.textContent).toContain('OpenAI の API キー');
+    expect(container.textContent).toContain('Chave de API (OpenAI)');
   });
 });

@@ -24,6 +24,13 @@ let sdk: typeof import('@aituber-onair/core');
 let catalog: typeof import('../openrouterCatalog/catalog');
 let runtime: typeof import('./openRouterRuntime');
 let delegateFactory: { mock: { calls: unknown[][] } };
+let originalOpenRouterProvider:
+  | ReturnType<typeof sdk.ChatServiceFactory.getProviders> extends Map<
+      string,
+      infer V
+    >
+    ? V | undefined
+    : never;
 let entries: Entry[];
 let generationBodies: Record<string, unknown>[];
 
@@ -64,13 +71,20 @@ beforeEach(async () => {
   catalog = await import('../openrouterCatalog/catalog');
   runtime = await import('./openRouterRuntime');
   await catalog.refreshCatalog(true);
+  originalOpenRouterProvider = sdk.ChatServiceFactory.getProviders().get('openrouter');
   delegateFactory = vi.spyOn(
-    sdk.ChatServiceFactory.getProviders().get('openrouter')!,
+    originalOpenRouterProvider!,
     'createChatService',
   );
   runtime.installOpenRouterRuntimeGuard();
 });
 afterEach(() => {
+  if (originalOpenRouterProvider) {
+    sdk.ChatServiceFactory.getProviders().set(
+      'openrouter',
+      originalOpenRouterProvider,
+    );
+  }
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

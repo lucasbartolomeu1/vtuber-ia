@@ -78,7 +78,9 @@ export function useAudioLipsync(lipSyncGain = 1.0) {
   const smoothedVisemesRef = useRef<VisemeWeights>(createZeroVisemes());
   const playbackGenerationRef = useRef(0);
   const lipSyncGainRef = useRef(lipSyncGain);
-  lipSyncGainRef.current = lipSyncGain;
+  useEffect(() => {
+    lipSyncGainRef.current = lipSyncGain;
+  }, [lipSyncGain]);
   const mouthListenersRef = useRef<Set<(level: number) => void>>(new Set());
   const visemeListenersRef = useRef<Set<(visemes: VisemeWeights) => void>>(
     new Set(),

@@ -231,15 +231,18 @@ export function useScreenVisionController({
   const [statusMessage, setStatusMessage] = useState('');
 
   const settingsRef = useRef(settings);
-  settingsRef.current = settings;
   const obsVisionRef = useRef(obsVision);
-  obsVisionRef.current = obsVision;
   const visionCallsTodayRef = useRef(visionCallsToday);
-  visionCallsTodayRef.current = visionCallsToday;
   const onCaptureRef = useRef(onCapture);
-  onCaptureRef.current = onCapture;
   const onEnabledChangeRef = useRef(onEnabledChange);
-  onEnabledChangeRef.current = onEnabledChange;
+
+  useEffect(() => {
+    settingsRef.current = settings;
+    obsVisionRef.current = obsVision;
+    visionCallsTodayRef.current = visionCallsToday;
+    onCaptureRef.current = onCapture;
+    onEnabledChangeRef.current = onEnabledChange;
+  }, [settings, obsVision, visionCallsToday, onCapture, onEnabledChange]);
 
   const ensureCaptureVideo = useCallback(() => {
     if (captureVideoRef.current) {
@@ -528,10 +531,13 @@ export function useScreenVisionController({
   const obsConnected = obsVision?.isConnected ?? false;
   useEffect(() => {
     if (obsCapturing && !obsConnected) {
-      stopCapture();
-      setStatusMessage(
-        'Conexão com o OBS WebSocket encerrada — captura de fonte interrompida.',
-      );
+      const timeoutId = window.setTimeout(() => {
+        stopCapture();
+        setStatusMessage(
+          'Conexão com o OBS WebSocket encerrada — captura de fonte interrompida.',
+        );
+      }, 0);
+      return () => window.clearTimeout(timeoutId);
     }
   }, [obsCapturing, obsConnected, stopCapture]);
 

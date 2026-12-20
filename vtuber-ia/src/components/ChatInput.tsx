@@ -101,11 +101,12 @@ export function ChatInput({
     onListeningChange?.(speech.phase === 'listening');
   }, [onListeningChange, speech.phase]);
 
+  const { reset: resetSpeech } = speech;
   useEffect(() => {
     if (emergencyStopped) {
-      speech.reset();
+      resetSpeech();
     }
-  }, [emergencyStopped, speech.reset]);
+  }, [emergencyStopped, resetSpeech]);
 
   const handleSend = useCallback(() => {
     const trimmed = text.trim();

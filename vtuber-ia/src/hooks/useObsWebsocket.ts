@@ -13,7 +13,9 @@ export type ObsConnectionStatus =
 export function useObsWebsocket(settings: ObsWebsocketSettings) {
   const clientRef = useRef<ObsWebsocketClient | null>(null);
   const settingsRef = useRef(settings);
-  settingsRef.current = settings;
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
 
   const [status, setStatus] = useState<ObsConnectionStatus>('disconnected');
   const [statusMessage, setStatusMessage] = useState(

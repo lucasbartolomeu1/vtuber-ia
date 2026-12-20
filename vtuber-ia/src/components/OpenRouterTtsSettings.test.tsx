@@ -70,7 +70,9 @@ describe('OpenRouter TTS settings', () => {
       await act(async () => root.render(<Harness />));
       const control = select('llm-model');
       expect(control.value).toBe(model);
-      expect(control.selectedOptions[0].textContent).toBe(`${model}（非推奨）`);
+      expect(control.selectedOptions[0].textContent).toBe(
+        `${model} (descontinuado)`,
+      );
       expect(JSON.parse(localStorage.getItem(storageKey)!).llm.model).toBe(
         model,
       );
@@ -111,15 +113,13 @@ describe('OpenRouter TTS settings', () => {
     );
     expect(container.textContent).toContain('後継モデルにはRealtime APIが必要');
     await choose('tts-engine', 'geminiTts');
-    expect(select('tts-gemini-model').textContent).toContain(
-      '非推奨・最短で2026-11-17に提供終了',
-    );
+    expect(select('tts-gemini-model').textContent).toContain('(descontinuado)');
     await choose('tts-engine', 'fishAudio');
     expect(select('tts-fish-audio-model').textContent).toContain(
-      '2026-12-31に提供終了',
+      '(descontinuado)',
     );
     expect(select('tts-fish-audio-model').textContent).toContain(
-      '無料期間は2026-11-30まで・SLAなし',
+      '(período gratuito encerrado)',
     );
     await choose('tts-engine', 'gradium');
     expect(select('tts-gradium-model').textContent).toContain(

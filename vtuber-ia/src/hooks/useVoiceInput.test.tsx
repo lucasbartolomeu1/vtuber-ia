@@ -169,6 +169,7 @@ describe('useVoiceInput', () => {
     (
       globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
     ).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal('SpeechRecognition', vi.fn());
     MockSession.instances = [];
     container = document.createElement('div');
     root = createRoot(container);
@@ -176,6 +177,7 @@ describe('useVoiceInput', () => {
 
   afterEach(() => {
     act(() => root.unmount());
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -310,7 +312,7 @@ describe('useVoiceInput', () => {
       provider: 'openai-compatible',
       baseUrl: 'http://127.0.0.1:8080/v1',
       model: 'local-model',
-      language: 'ja-JP',
+      language: 'pt-BR',
     });
     expect(session.options).not.toHaveProperty('auth');
     expect(latest.notice).toBeNull();

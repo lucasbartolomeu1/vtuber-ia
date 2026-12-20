@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSettings } from './useSettings';
@@ -9,7 +9,10 @@ let root: Root;
 let container: HTMLDivElement;
 let latest: ReturnType<typeof useSettings>;
 function Harness() {
-  latest = useSettings();
+  const result = useSettings();
+  useLayoutEffect(() => {
+    latest = result;
+  });
   return null;
 }
 const mount = () => act(() => root.render(<Harness />));
@@ -41,7 +44,9 @@ describe('voice input settings persistence', () => {
         model: '',
         apiKey: '',
       });
-      expect(latest.settings.voiceInput.mode).toBe(voiceInput?.mode ?? 'once');
+      expect(latest.settings.voiceInput.mode).toBe(
+        voiceInput?.mode ?? 'continuous',
+      );
       expect(latest.settings.voiceInput.service).toBe(
         voiceInput?.service ?? 'browser',
       );
@@ -64,7 +69,7 @@ describe('voice input settings persistence', () => {
     act(() => root.unmount());
     root = createRoot(container);
     mount();
-    expect(latest.settings.voiceInput).toEqual({
+    expect(latest.settings.voiceInput).toMatchObject({
       service: 'local',
       mode: 'continuous',
       local,

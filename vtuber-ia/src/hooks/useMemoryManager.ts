@@ -20,6 +20,8 @@ import {
   exportMemoriesToJson,
   getDefaultMemoryBackend,
   importMemoriesFromJson,
+  purgeViewerFromPendingSummaries,
+  purgeViewerFromStagedSessions,
   stagePendingSessionOnUnload,
   updateValidatedMemory,
   type AddMemoryOutcome,
@@ -65,7 +67,10 @@ export function useMemoryManager({
   const [pendingSummaries, setPendingSummaries] = useState<
     PendingSessionSummary[]
   >([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [loadedPersonalityId, setLoadedPersonalityId] = useState<string | null>(
+    null,
+  );
+  const isLoading = loadedPersonalityId !== personalityId;
   const [isSummarizing, setIsSummarizing] = useState(false);
   const [sessionTurnCount, setSessionTurnCount] = useState(0);
   const [memoryStatusMessage, setMemoryStatusMessage] = useState<string | null>(
@@ -74,26 +79,39 @@ export function useMemoryManager({
 
   // Refs for latest values inside async callbacks and unload handlers
   const personalityIdRef = useRef(personalityId);
-  personalityIdRef.current = personalityId;
   const personalityNameRef = useRef(personalityName);
-  personalityNameRef.current = personalityName;
   const memoriesRef = useRef<MemoryItem[]>(memories);
-  memoriesRef.current = memories;
   const safetySettingsRef = useRef(safetySettings);
-  safetySettingsRef.current = safetySettings;
   const knownSecretsRef = useRef(knownSecrets);
-  knownSecretsRef.current = knownSecrets;
   const llmProvidersRef = useRef<LlmFallbackProviderConfig[]>(
     llmFallbackProviders ?? createDefaultLlmFallbackProviders(),
   );
-  llmProvidersRef.current =
-    llmFallbackProviders ?? createDefaultLlmFallbackProviders();
   const llmCooldownsRef = useRef(llmCooldowns);
-  llmCooldownsRef.current = llmCooldowns;
   const onLlmCooldownsChangeRef = useRef(onLlmCooldownsChange);
-  onLlmCooldownsChangeRef.current = onLlmCooldownsChange;
   const onLlmProviderCallRef = useRef(onLlmProviderCall);
-  onLlmProviderCallRef.current = onLlmProviderCall;
+
+  useEffect(() => {
+    personalityIdRef.current = personalityId;
+    personalityNameRef.current = personalityName;
+    memoriesRef.current = memories;
+    safetySettingsRef.current = safetySettings;
+    knownSecretsRef.current = knownSecrets;
+    llmProvidersRef.current =
+      llmFallbackProviders ?? createDefaultLlmFallbackProviders();
+    llmCooldownsRef.current = llmCooldowns;
+    onLlmCooldownsChangeRef.current = onLlmCooldownsChange;
+    onLlmProviderCallRef.current = onLlmProviderCall;
+  }, [
+    personalityId,
+    personalityName,
+    memories,
+    safetySettings,
+    knownSecrets,
+    llmFallbackProviders,
+    llmCooldowns,
+    onLlmCooldownsChange,
+    onLlmProviderCall,
+  ]);
 
   // Session transcript buffer keyed by personalityId so switching personalities never mixes sessions
   const sessionTurnsByPersonalityRef = useRef<
@@ -115,21 +133,21 @@ export function useMemoryManager({
       ]);
       if (id === personalityIdRef.current) {
         setMemories(loadedMemories);
+        const turns = sessionTurnsByPersonalityRef.current.get(id) ?? [];
+        setSessionTurnCount(turns.length);
       }
       setPendingSummaries(loadedPending);
     } catch (error) {
       console.warn('Falha ao carregar memórias do IndexedDB:', error);
     } finally {
-      setIsLoading(false);
+      if (id === personalityIdRef.current) {
+        setLoadedPersonalityId(id);
+      }
     }
   }, []);
 
   // Load memories whenever the active personality changes
   useEffect(() => {
-    setIsLoading(true);
-    const turns =
-      sessionTurnsByPersonalityRef.current.get(personalityId) ?? [];
-    setSessionTurnCount(turns.length);
     void refreshMemories(personalityId);
   }, [personalityId, refreshMemories]);
 
@@ -422,6 +440,10 @@ export function useMemoryManager({
           setSessionTurnCount(filtered.length);
         }
       }
+
+      // Purge viewer turns from pending summaries (IndexedDB) and unload staging (localStorage)
+      await purgeViewerFromPendingSummaries(backendRef.current, normalized);
+      purgeViewerFromStagedSessions(normalized);
 
       // Erase all saved memories for this viewer across all personalities
       const removed = await backendRef.current.deleteViewerMemories(normalized);

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AmbientLight,
   AnimationAction,
-  AnimationClip,
   AnimationMixer,
   Box3,
   CanvasTexture,
@@ -26,11 +25,6 @@ import {
   VRMLoaderPlugin,
   VRMUtils,
 } from '@pixiv/three-vrm';
-import {
-  VRMAnimationLoaderPlugin,
-  createVRMAnimationClip,
-} from '@pixiv/three-vrm-animation';
-import type { VRMAnimation } from '@pixiv/three-vrm-animation';
 import {
   VrmExpressionController,
   pickVrmIdleMotion,
@@ -564,9 +558,7 @@ export function AvatarBackground({
   stageTransform,
 }: AvatarBackgroundProps) {
   const vrmFpsCapRef = useRef<30 | 60>(vrmFpsCap);
-  vrmFpsCapRef.current = vrmFpsCap;
   const vrmPixelRatioScaleRef = useRef<number>(vrmPixelRatioScale);
-  vrmPixelRatioScaleRef.current = vrmPixelRatioScale;
   const rendererRef = useRef<WebGLRenderer | null>(null);
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -575,11 +567,8 @@ export function AvatarBackground({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * clampedScale);
   }, [vrmPixelRatioScale]);
   const onAvailableExpressionsChangeRef = useRef(onAvailableExpressionsChange);
-  onAvailableExpressionsChangeRef.current = onAvailableExpressionsChange;
   const onAvatarLoadErrorRef = useRef(onAvatarLoadError);
-  onAvatarLoadErrorRef.current = onAvatarLoadError;
   const stageTransformRef = useRef(stageTransform);
-  stageTransformRef.current = stageTransform;
   const applyStageTransformRef = useRef<(() => void) | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -587,7 +576,6 @@ export function AvatarBackground({
   const expressionControllerRef = useRef<VrmExpressionController | null>(null);
   const motionControllerRef = useRef<VrmMotionController | null>(null);
   const motionSettingsRef = useRef<AvatarMotionSettings>(motionSettings);
-  motionSettingsRef.current = motionSettings;
   const lastMotionReactionIdRef = useRef<number | null>(null);
   const mouthExpressionNameRef = useRef<string | null>(null);
   const animationTokenRef = useRef(0);
@@ -597,12 +585,9 @@ export function AvatarBackground({
   });
   const isSpeakingRef = useRef(isSpeaking);
   const isThinkingRef = useRef(isThinking);
-  isThinkingRef.current = isThinking;
   const activeEmotionRef = useRef<FixedEmotion>(
     activeEmotion ?? inferEmotionFromReaction(reaction),
   );
-  activeEmotionRef.current =
-    activeEmotion ?? inferEmotionFromReaction(reaction);
 
   useEffect(() => {
     if (!subscribeBreath) return;
@@ -611,13 +596,11 @@ export function AvatarBackground({
     });
   }, [subscribeBreath]);
   const lookAtModeRef = useRef<AvatarLookAtMode>(lookAtMode);
-  lookAtModeRef.current = lookAtMode;
   const targetMouthWeightRef = useRef(0);
   const mouthWeightRef = useRef(0);
   const targetVisemesRef = useRef<VisemeWeights>(createZeroVisemes());
   const smoothedVisemesRef = useRef<VisemeWeights>(createZeroVisemes());
   const externalVisemesRef = useRef(visemesRef);
-  externalVisemesRef.current = visemesRef;
   const playTestVrmaRef = useRef<((request: VrmaTestRequest) => void) | null>(
     null,
   );
@@ -633,8 +616,20 @@ export function AvatarBackground({
     width: number;
     height: number;
   } | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const resolvedAvatarUrl = avatarUrl || VRM_FILE_URL;
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [loadedAvatarUrl, setLoadedAvatarUrl] = useState<string | null>(null);
+  const [loadErrorState, setLoadErrorState] = useState<{
+    url: string;
+    message: string;
+  } | null>(null);
+  const isLoading =
+    !webglError &&
+    loadedAvatarUrl !== resolvedAvatarUrl &&
+    loadErrorState?.url !== resolvedAvatarUrl;
+  const loadError =
+    webglError ??
+    (loadErrorState?.url === resolvedAvatarUrl ? loadErrorState.message : null);
   const [manualEmotionEffectReaction, setManualEmotionEffectReaction] =
     useState<VrmEmotionEffectReaction | null>(null);
   const manualEmotionEffectReactionIdRef = useRef(0);
@@ -707,7 +702,6 @@ export function AvatarBackground({
   }, [isSpeaking, mouthLevel]);
 
   const externalMouthLevelRef = useRef(mouthLevelRef);
-  externalMouthLevelRef.current = mouthLevelRef;
 
   useEffect(() => {
     targetMouthWeightRef.current = targetWeight;
@@ -798,7 +792,34 @@ export function AvatarBackground({
   const motionReactionRef = useRef<VrmMotionReaction | null>(
     motionReaction ?? null,
   );
-  motionReactionRef.current = motionReaction ?? null;
+
+  useEffect(() => {
+    vrmFpsCapRef.current = vrmFpsCap;
+    vrmPixelRatioScaleRef.current = vrmPixelRatioScale;
+    onAvailableExpressionsChangeRef.current = onAvailableExpressionsChange;
+    onAvatarLoadErrorRef.current = onAvatarLoadError;
+    motionSettingsRef.current = motionSettings;
+    isThinkingRef.current = isThinking;
+    activeEmotionRef.current =
+      activeEmotion ?? inferEmotionFromReaction(reaction);
+    lookAtModeRef.current = lookAtMode;
+    externalVisemesRef.current = visemesRef;
+    externalMouthLevelRef.current = mouthLevelRef;
+    motionReactionRef.current = motionReaction ?? null;
+  }, [
+    vrmFpsCap,
+    vrmPixelRatioScale,
+    onAvailableExpressionsChange,
+    onAvatarLoadError,
+    motionSettings,
+    isThinking,
+    activeEmotion,
+    reaction,
+    lookAtMode,
+    visemesRef,
+    mouthLevelRef,
+    motionReaction,
+  ]);
 
   useEffect(() => {
     const motionController = motionControllerRef.current;
@@ -842,8 +863,7 @@ export function AvatarBackground({
       console.error('Failed to initialize WebGLRenderer:', error);
       disposeVrmBackEffectSprites(backEffectScene, backEffectSprites);
       window.setTimeout(() => {
-        setLoadError('Falha ao inicializar o WebGL.');
-        setIsLoading(false);
+        setWebglError('Falha ao inicializar o WebGL.');
       }, 0);
       return;
     }
@@ -1000,21 +1020,18 @@ export function AvatarBackground({
       });
     };
 
-    setIsLoading(true);
-    setLoadError(null);
     onAvailableExpressionsChangeRef.current?.([]);
 
     const loader = new GLTFLoader();
     loader.register((parser) => new VRMLoaderPlugin(parser));
     loader.load(
-      avatarUrl || VRM_FILE_URL,
+      resolvedAvatarUrl,
       (gltf) => {
         if (disposed) return;
         const vrm = gltf.userData.vrm as VRM | undefined;
         if (!vrm) {
           const message = 'Este arquivo não contém um modelo VRM válido.';
-          setLoadError(message);
-          setIsLoading(false);
+          setLoadErrorState({ url: resolvedAvatarUrl, message });
           onAvatarLoadErrorRef.current?.(message);
           return;
         }
@@ -1115,62 +1132,25 @@ export function AvatarBackground({
           expressionControllerRef.current = null;
           mouthExpressionNameRef.current = null;
         }
-        setIsLoading(false);
+        setLoadedAvatarUrl(resolvedAvatarUrl);
 
-        const animationLoader = new GLTFLoader();
-        animationLoader.register(
-          (parser) => new VRMAnimationLoaderPlugin(parser),
-        );
-        animationLoader.load(
-          VRMA_FILE_URL,
-          (animationGltf) => {
-            if (disposed) return;
-            const vrmAnimations = animationGltf.userData.vrmAnimations as
-              | VRMAnimation[]
-              | undefined;
-            const idleAnimation = vrmAnimations?.[0];
-            if (!idleAnimation) {
-              console.warn('VRM animation is missing:', VRMA_FILE_URL);
-              return;
-            }
-            const idleClip = createVRMAnimationClip(
-              idleAnimation,
-              vrm as unknown as Parameters<typeof createVRMAnimationClip>[1],
-            );
-            const hipsNodeName =
-              vrm.humanoid?.getNormalizedBoneNode('hips')?.name;
-            const stabilizedTracks = hipsNodeName
-              ? idleClip.tracks.filter(
-                  (track) => track.name !== `${hipsNodeName}.position`,
-                )
-              : idleClip.tracks;
-            const stabilizedClip = new AnimationClip(
-              idleClip.name,
-              idleClip.duration,
-              stabilizedTracks,
-            );
-            mixer = mixer ?? new AnimationMixer(vrm.scene);
-            const action = mixer.clipAction(stabilizedClip);
-            action.setLoop(LoopRepeat, Infinity);
-            if (!testVrmaAction) {
-              action.play();
-            }
-            idleAction = action;
-          },
-          undefined,
-          (error) => {
-            if (disposed) return;
-            console.warn('Failed to load VRMA:', error);
-          },
-        );
+        void loadVrmaAnimationClip(VRMA_FILE_URL, vrm).then((stabilizedClip) => {
+          if (disposed || !stabilizedClip) return;
+          mixer = mixer ?? new AnimationMixer(vrm.scene);
+          const action = mixer.clipAction(stabilizedClip);
+          action.setLoop(LoopRepeat, Infinity);
+          if (!testVrmaAction) {
+            action.play();
+          }
+          idleAction = action;
+        });
       },
       undefined,
       (error) => {
         if (disposed) return;
         console.error('Failed to load VRM:', error);
         const message = 'Não foi possível carregar o modelo VRM.';
-        setLoadError(message);
-        setIsLoading(false);
+        setLoadErrorState({ url: resolvedAvatarUrl, message });
         onAvatarLoadErrorRef.current?.(message);
       },
     );
@@ -1372,7 +1352,7 @@ export function AvatarBackground({
       disposeVrmBackEffectSprites(backEffectScene, backEffectSprites);
       renderer.dispose();
     };
-  }, [avatarUrl]);
+  }, [resolvedAvatarUrl]);
 
   return (
     <div className="avatar-background">

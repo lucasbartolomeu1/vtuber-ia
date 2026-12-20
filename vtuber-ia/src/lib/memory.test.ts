@@ -13,6 +13,8 @@ import {
   createInMemoryBackend,
   exportMemoriesToJson,
   importMemoriesFromJson,
+  purgeViewerFromPendingSummaries,
+  purgeViewerFromStagedSessions,
   stagePendingSessionOnUnload,
   updateValidatedMemory,
 } from './memoryStorage';
@@ -453,5 +455,107 @@ describe('Fase 5 — Memória e evolução', () => {
     expect(result.importedCount).toBe(2);
     expect(result.skippedDuplicateCount).toBe(1);
     expect(listSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('9. purga turnos de um viewer em pending_summaries e no staging de localStorage ao esquecer viewer', async () => {
+    const backend = createInMemoryBackend();
+    await backend.putPendingSummary({
+      id: 'pending-mixed',
+      personalityId: 'miko',
+      personalityName: 'Miko',
+      createdAt: 1000,
+      turns: [
+        {
+          role: 'user',
+          content: 'Oi Miko, sou a Maria!',
+          timestamp: 1001,
+          source: 'twitch',
+          authorLogin: 'maria_tv',
+          authorName: 'Maria_TV',
+        },
+        {
+          role: 'user',
+          content: 'Salve chat!',
+          timestamp: 1002,
+          source: 'twitch',
+          authorLogin: 'joao_gamer',
+          authorName: 'Joao_Gamer',
+        },
+      ],
+    });
+    await backend.putPendingSummary({
+      id: 'pending-only-maria',
+      personalityId: 'luna',
+      personalityName: 'Luna',
+      createdAt: 2000,
+      turns: [
+        {
+          role: 'user',
+          content: 'Gosto muito de café!',
+          timestamp: 2001,
+          source: 'twitch',
+          authorName: 'Maria_TV',
+        },
+      ],
+    });
+
+    const purgeResult = await purgeViewerFromPendingSummaries(
+      backend,
+      'Maria_TV',
+    );
+    expect(purgeResult.removedTurnsCount).toBe(2);
+    expect(purgeResult.updatedCount).toBe(1);
+    expect(purgeResult.deletedCount).toBe(1);
+
+    const remainingPending = await backend.listPendingSummaries();
+    expect(remainingPending).toHaveLength(1);
+    expect(remainingPending[0].id).toBe('pending-mixed');
+    expect(remainingPending[0].turns).toHaveLength(1);
+    expect(remainingPending[0].turns[0].authorLogin).toBe('joao_gamer');
+
+    // Testa também a purga no staging de localStorage
+    stagePendingSessionOnUnload({
+      id: 'staged-only-maria',
+      personalityId: 'miko',
+      personalityName: 'Miko',
+      createdAt: 3000,
+      turns: [
+        {
+          role: 'user',
+          content: 'Mensagem da Maria no unload',
+          timestamp: 3001,
+          authorLogin: 'maria_tv',
+        },
+      ],
+    });
+    stagePendingSessionOnUnload({
+      id: 'staged-mixed',
+      personalityId: 'miko',
+      personalityName: 'Miko',
+      createdAt: 3002,
+      turns: [
+        {
+          role: 'user',
+          content: 'Outra da Maria',
+          timestamp: 3003,
+          authorName: 'maria_tv',
+        },
+        {
+          role: 'user',
+          content: 'Do Pedro',
+          timestamp: 3004,
+          authorLogin: 'pedro',
+        },
+      ],
+    });
+
+    const removedStagedTurns = purgeViewerFromStagedSessions('maria_tv');
+    expect(removedStagedTurns).toBe(2);
+
+    const stagedAfter = consumeStagedSessionsFromStorage();
+    expect(stagedAfter).toHaveLength(1);
+    expect(stagedAfter[0].id).toBe('staged-mixed');
+    expect(stagedAfter[0].turns).toHaveLength(1);
+    expect(stagedAfter[0].turns[0].authorLogin).toBe('pedro');
   });
 });

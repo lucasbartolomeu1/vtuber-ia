@@ -64,6 +64,7 @@ beforeEach(async () => {
   document.body.append(container);
   root = createRoot(container);
   await act(async () => root.render(<Harness />));
+  await act(async () => controller.startCapture());
   await act(async () => vi.advanceTimersByTimeAsync(0));
 });
 afterEach(async () => {
@@ -82,9 +83,9 @@ it('shows rejected capture status, avoids false success, and allows a later retr
   await act(async () => controller.captureAndSend());
   expect(onCapture).toHaveBeenCalledTimes(1);
   expect(container.textContent).toContain('Screen vision requires');
-  expect(container.textContent).not.toContain('画面を送信しました。');
+  expect(container.textContent).not.toContain('Comentário sobre a tela enviado.');
   onCapture.mockResolvedValueOnce(undefined);
   await act(async () => controller.captureAndSend());
   expect(onCapture).toHaveBeenCalledTimes(2);
-  expect(container.textContent).toBe('画面を送信しました。');
+  expect(container.textContent).toBe('Comentário sobre a tela enviado.');
 });

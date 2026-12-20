@@ -78,35 +78,33 @@ export function StageView({ initialSnapshot }: StageViewProps = {}) {
   }, []);
 
   // Auto-hide subtitle timer after speech ends
-  const [subtitleVisible, setSubtitleVisible] = useState(false);
   const { subtitle, isSpeaking, stageSettings } = snapshot;
+  const subtitleKey = `${subtitle.id}|${subtitle.updatedAt}|${subtitle.text}`;
+  const subtitleHasContent = Boolean(
+    stageSettings.subtitleEnabled && subtitle.active && subtitle.text,
+  );
+  const [hiddenSubtitleKey, setHiddenSubtitleKey] = useState<string | null>(
+    null,
+  );
+  const subtitleVisible =
+    subtitleHasContent && (isSpeaking || hiddenSubtitleKey !== subtitleKey);
 
   useEffect(() => {
-    if (!stageSettings.subtitleEnabled || !subtitle.active || !subtitle.text) {
-      setSubtitleVisible(false);
-      return;
-    }
-
-    setSubtitleVisible(true);
-
-    if (isSpeaking) {
+    if (!subtitleHasContent || isSpeaking) {
       return;
     }
 
     const hideDelayMs = Math.max(1000, stageSettings.subtitleDurationSec * 1000);
     const timer = window.setTimeout(() => {
-      setSubtitleVisible(false);
+      setHiddenSubtitleKey(subtitleKey);
     }, hideDelayMs);
 
     return () => window.clearTimeout(timer);
   }, [
     isSpeaking,
     stageSettings.subtitleDurationSec,
-    stageSettings.subtitleEnabled,
-    subtitle.active,
-    subtitle.id,
-    subtitle.text,
-    subtitle.updatedAt,
+    subtitleHasContent,
+    subtitleKey,
   ]);
 
   // Document title & transparent canvas support for OBS Browser Source

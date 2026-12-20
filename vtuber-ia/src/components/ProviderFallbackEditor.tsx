@@ -64,12 +64,13 @@ function SelectWithCustom({
   const [customMode, setCustomMode] = useState(
     Boolean(value.trim()) && !isKnownOption,
   );
-
-  useEffect(() => {
-    if (options.some((o) => o.id === value)) {
+  const [prevSelection, setPrevSelection] = useState({ options, value });
+  if (prevSelection.options !== options || prevSelection.value !== value) {
+    setPrevSelection({ options, value });
+    if (isKnownOption && customMode) {
       setCustomMode(false);
     }
-  }, [options, value]);
+  }
 
   const selectValue = customMode || (Boolean(value.trim()) && !isKnownOption)
     ? CUSTOM_OPTION_VALUE
@@ -175,10 +176,18 @@ export function LlmFallbackEditor({
   usageByProvider = {},
   onResetCooldowns,
 }: LlmFallbackEditorProps) {
-  const now = Date.now();
+  const [now, setNow] = useState(() => Date.now());
   const hasAnyCooldown = providers.some(
     (p) => getActiveCooldown(cooldowns, p.id, now) !== null,
   );
+
+  useEffect(() => {
+    if (!hasAnyCooldown) return;
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasAnyCooldown]);
 
   const [modelsByProvider, setModelsByProvider] = useState<
     Record<string, { options: SelectOptionItem[]; source: 'live' | 'fallback'; warning?: string }>
@@ -186,7 +195,9 @@ export function LlmFallbackEditor({
   const [loadingByProvider, setLoadingByProvider] = useState<Record<string, boolean>>({});
   const fetchedKeyRef = useRef<Record<string, string>>({});
   const providersRef = useRef(providers);
-  providersRef.current = providers;
+  useEffect(() => {
+    providersRef.current = providers;
+  }, [providers]);
 
   const updateProvider = useCallback(
     (providerId: string, patch: Partial<LlmFallbackProviderConfig>) => {
@@ -539,7 +550,9 @@ export function TtsFallbackEditor({
   >({});
   const fetchedVoiceKeyRef = useRef<Record<string, string>>({});
   const providersRef = useRef(providers);
-  providersRef.current = providers;
+  useEffect(() => {
+    providersRef.current = providers;
+  }, [providers]);
 
   const updateProvider = useCallback(
     (providerId: string, patch: Partial<TtsFallbackProviderConfig>) => {
@@ -555,7 +568,7 @@ export function TtsFallbackEditor({
     async (provider: TtsFallbackProviderConfig) => {
       setLoadingVoices((prev) => ({ ...prev, [provider.id]: true }));
       try {
-        const result = await fetchTtsProviderVoices(provider, geminiApiKey);
+        const result = await fetchTtsProviderVoices(provider);
         setVoicesByProvider((prev) => ({
           ...prev,
           [provider.id]: {
@@ -568,7 +581,7 @@ export function TtsFallbackEditor({
         setLoadingVoices((prev) => ({ ...prev, [provider.id]: false }));
       }
     },
-    [geminiApiKey],
+    [],
   );
 
   // Auto-load Kokoro voices and live voices when an enabled TTS provider has a key

@@ -55,8 +55,17 @@ export function useHardwareProfile(enabled = true): UseHardwareProfileResult {
   }, [enabled]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!enabled || typeof fetch !== 'function') return;
+    let cancelled = false;
+    void (async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      await load();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, load]);
 
   const refresh = useCallback(async () => {
     if (typeof fetch !== 'function') return;

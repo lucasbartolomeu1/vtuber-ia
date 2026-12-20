@@ -353,7 +353,7 @@ export function inferEmotionFromText(cleanText: string): FixedEmotion {
     /\b(haha+|hehe+|hihi+|kkk+|rsrs+|obrigad[oa]|valeu|parabens|que legal|adorei|amei|incrivel|maravilh[oa]|feliz|alegre|animad[oa]|show de bola|mandou bem|muito bom|otim[oa]|uhu+|ebaa+|boaa+|tmj|tamo junto|bem-vind[oa]|bem vind[oa])\b/.test(
       norm,
     ) ||
-    /[😄😁😊🥳🎉❤️💖✨]/.test(trimmed)
+    /(?:😄|😁|😊|🥳|🎉|❤️|💖|✨)/.test(trimmed)
   ) {
     return 'happy';
   }

@@ -261,11 +261,15 @@ export function ChatPanel({
   const showSwitchBanner =
     hasSwitchNotice && switchNoticeKey !== dismissedSwitchKey;
 
-  useEffect(() => {
+  const [prevHasSwitchNotice, setPrevHasSwitchNotice] = useState(hasSwitchNotice);
+  if (hasSwitchNotice !== prevHasSwitchNotice) {
+    setPrevHasSwitchNotice(hasSwitchNotice);
     if (!hasSwitchNotice && dismissedSwitchKey !== null) {
       setDismissedSwitchKey(null);
-      return;
     }
+  }
+
+  useEffect(() => {
     if (!hasSwitchNotice || switchNoticeKey === dismissedSwitchKey) {
       return;
     }
@@ -284,11 +288,15 @@ export function ChatPanel({
   const showWarningBanner =
     Boolean(warningKey) && warningKey !== dismissedWarningKey;
 
-  useEffect(() => {
+  const [prevWarningKey, setPrevWarningKey] = useState(warningKey);
+  if (warningKey !== prevWarningKey) {
+    setPrevWarningKey(warningKey);
     if (!warningKey && dismissedWarningKey !== null) {
       setDismissedWarningKey(null);
-      return;
     }
+  }
+
+  useEffect(() => {
     if (!warningKey || warningKey === dismissedWarningKey) {
       return;
     }

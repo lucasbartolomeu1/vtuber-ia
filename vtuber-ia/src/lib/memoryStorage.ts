@@ -750,3 +750,115 @@ export function consumeStagedSessionsFromStorage(): PendingSessionSummary[] {
     return [];
   }
 }
+
+export interface PurgePendingSummariesResult {
+  updatedCount: number;
+  deletedCount: number;
+  removedTurnsCount: number;
+}
+
+/**
+ * Removes all turns belonging to `viewerLogin` from persisted pending summaries.
+ * Any pending summary left with zero turns is deleted entirely.
+ */
+export async function purgeViewerFromPendingSummaries(
+  backend: MemoryStoreBackend,
+  viewerLogin: string,
+): Promise<PurgePendingSummariesResult> {
+  const normalized = normalizeViewerLogin(viewerLogin);
+  if (!normalized) {
+    return { updatedCount: 0, deletedCount: 0, removedTurnsCount: 0 };
+  }
+
+  const pendingList = await backend.listPendingSummaries();
+  let updatedCount = 0;
+  let deletedCount = 0;
+  let removedTurnsCount = 0;
+
+  for (const pending of pendingList) {
+    const filteredTurns = pending.turns.filter((turn) => {
+      const turnLogin = normalizeViewerLogin(
+        turn.authorLogin || turn.authorName,
+      );
+      return turnLogin !== normalized;
+    });
+
+    if (filteredTurns.length === pending.turns.length) {
+      continue;
+    }
+
+    removedTurnsCount += pending.turns.length - filteredTurns.length;
+    if (filteredTurns.length === 0) {
+      await backend.deletePendingSummary(pending.id);
+      deletedCount += 1;
+    } else {
+      await backend.putPendingSummary({
+        ...pending,
+        turns: filteredTurns,
+      });
+      updatedCount += 1;
+    }
+  }
+
+  return { updatedCount, deletedCount, removedTurnsCount };
+}
+
+/**
+ * Removes all turns belonging to `viewerLogin` from any staged unload sessions
+ * in localStorage (`PENDING_UNLOAD_STAGING_KEY`).
+ */
+export function purgeViewerFromStagedSessions(viewerLogin: string): number {
+  const normalized = normalizeViewerLogin(viewerLogin);
+  if (!normalized) return 0;
+
+  try {
+    const raw = localStorage.getItem(PENDING_UNLOAD_STAGING_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return 0;
+
+    let removedTurnsCount = 0;
+    const nextList: PendingSessionSummary[] = [];
+
+    for (const item of parsed) {
+      if (
+        !item ||
+        typeof item !== 'object' ||
+        typeof (item as PendingSessionSummary).id !== 'string' ||
+        typeof (item as PendingSessionSummary).personalityId !== 'string' ||
+        !Array.isArray((item as PendingSessionSummary).turns)
+      ) {
+        continue;
+      }
+
+      const pending = item as PendingSessionSummary;
+      const filteredTurns = pending.turns.filter((turn) => {
+        const turnLogin = normalizeViewerLogin(
+          turn.authorLogin || turn.authorName,
+        );
+        return turnLogin !== normalized;
+      });
+      removedTurnsCount += pending.turns.length - filteredTurns.length;
+
+      if (filteredTurns.length > 0) {
+        nextList.push({
+          ...pending,
+          turns: filteredTurns,
+        });
+      }
+    }
+
+    if (nextList.length === 0) {
+      localStorage.removeItem(PENDING_UNLOAD_STAGING_KEY);
+    } else {
+      localStorage.setItem(
+        PENDING_UNLOAD_STAGING_KEY,
+        JSON.stringify(nextList),
+      );
+    }
+
+    return removedTurnsCount;
+  } catch {
+    return 0;
+  }
+}

@@ -37,51 +37,17 @@ jobs:
         working-directory: vtuber-ia
         run: npm ci
 
+      - name: Validar lint
+        working-directory: vtuber-ia
+        run: npm run lint
+
       - name: Validar build de produção
         working-directory: vtuber-ia
         run: npm run build
 
       - name: Rodar testes unitários
         working-directory: vtuber-ia
-        run: >
-          npx vitest run
-          src/components/ChatPanel.controls.test.tsx
-          src/components/StageView.test.tsx
-          src/lib/arbitrator.test.ts
-          src/lib/audioProsody.test.ts
-          src/lib/avatarStorage.test.ts
-          src/lib/budgetPresets.test.ts
-          src/lib/cognitiveEngine.test.ts
-          src/lib/defaultAvatars.test.ts
-          src/lib/emotionEffectAnchor.test.ts
-          src/lib/emotionMapping.test.ts
-          src/lib/emotionParser.test.ts
-          src/lib/errorMessages.test.ts
-          src/lib/hardwareProfile.test.ts
-          src/lib/kizunaBond.test.ts
-          src/lib/kizunaStorage.test.ts
-          src/lib/kokoroVoices.test.ts
-          src/lib/memory.test.ts
-          src/lib/memorySearch.test.ts
-          src/lib/obsWebsocket.test.ts
-          src/lib/personalityStorage.test.ts
-          src/lib/providerFallback.test.ts
-          src/lib/safety.test.ts
-          src/lib/screenVision.test.ts
-          src/lib/sentenceSplitter.test.ts
-          src/lib/serialTaskQueue.test.ts
-          src/lib/soundboard.test.ts
-          src/lib/speechPipeline.test.ts
-          src/lib/stageMode.test.ts
-          src/lib/streamingSentenceBuffer.test.ts
-          src/lib/twitchChatFilter.test.ts
-          src/lib/twitchRoles.test.ts
-          src/lib/visemeLipsync.test.ts
-          src/lib/voiceActivity.test.ts
-          src/lib/voiceInput.test.ts
-          src/lib/vrmMotionController.test.ts
-          src/lib/vrmReactions.test.ts
-          src/services/twitch/twitchService.test.ts
+        run: npm test
 
       - name: Definir versão e metadados da release
         id: meta

@@ -26,7 +26,7 @@ describe('BondToastStack', () => {
     );
 
     expect(html).toContain('Aki');
-    expect(html).toContain('親密度 10% → 25%');
+    expect(html).toContain('Afinidade 10% → 25%');
     expect(html).toContain('新しい視聴者 → 顔なじみ');
     expect(html).toContain('bond-toast-highlight');
   });
@@ -47,7 +47,7 @@ describe('BondToastStack', () => {
       }),
     );
 
-    expect(html).toContain('レベル3に上がりました');
+    expect(html).toContain('Subiu para o nível 3');
     expect(html).toContain('bond-toast-highlight');
   });
 
@@ -68,8 +68,8 @@ describe('BondToastStack', () => {
       }),
     );
 
-    expect(html).toContain('-7.5ポイント');
-    expect(html).toContain('親密度 20% → 12%');
+    expect(html).toContain('-7.5 pts');
+    expect(html).toContain('Afinidade 20% → 12%');
     expect(html).toContain('bond-toast-decreased');
   });
 });

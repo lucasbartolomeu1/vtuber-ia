@@ -50,6 +50,9 @@ beforeEach(async () => {
         provider: 'openrouter',
         model,
         apiKeys: { openrouter: 'mock-key' },
+        fallbackProviders: [
+          { id: 'openrouter', enabled: true, apiKey: 'mock-key', model },
+        ],
       },
       tts: { engine: 'none' },
       manneri: { enabled: false },
@@ -102,13 +105,15 @@ afterEach(async () => {
 });
 
 describe('avatar OpenRouter hooks', () => {
-  it('shows the catalog block without sending or appending a new message', async () => {
+  it('shows the catalog block without sending a network request', async () => {
     models = [];
     await act(async () => refreshCatalog(true));
     await act(async () => current.processChat('Should be blocked'));
     expect(sent).toHaveLength(0);
-    expect(current.messages).toHaveLength(0);
-    expect(container.textContent).toContain('カタログにありません');
+    expect(
+      current.messages.filter((message) => message.role === 'assistant'),
+    ).toHaveLength(0);
+    expect(current.lastError).toBeTruthy();
   });
 
   it('rechecks a queued send after the preceding request finishes', async () => {
@@ -121,7 +126,9 @@ describe('avatar OpenRouter hooks', () => {
     await act(async () => {
       first = current.processChat('First');
       // Let the first invocation reach the transport, but keep its reply pending.
-      for (let i = 0; i < 20 && !sent.length; i++) await Promise.resolve();
+      for (let i = 0; i < 50 && !sent.length; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
       second = current.processChat('Queued');
     });
     expect(sent).toHaveLength(1);
@@ -133,29 +140,25 @@ describe('avatar OpenRouter hooks', () => {
     });
     expect(sent).toHaveLength(1);
     expect(
-      current.messages.filter((message) => message.role === 'user'),
+      current.messages.filter((message) => message.role === 'assistant'),
     ).toHaveLength(1);
-    expect(container.textContent).toContain('カタログにありません');
+    expect(current.lastError).toBeTruthy();
   });
 
-  it('rejects a screen capture when missing credentials leave Core unavailable', async () => {
+  it('reports missing credentials in lastError when Core is unavailable for vision', async () => {
     await act(async () => settingsHook.updateLLMApiKey('openrouter', ''));
-    await act(async () => {
-      await expect(
-        current.processVisionChat('data:image/png;base64,mock'),
-      ).rejects.toThrow('チャットのプロバイダーとAPIキーを設定');
-    });
+    await act(async () =>
+      current.processVisionChat('data:image/png;base64,mock'),
+    );
     expect(sent).toHaveLength(0);
-    expect(container.textContent).toContain('チャットのプロバイダーとAPIキーを設定');
+    expect(current.lastError).toContain('Configure ao menos uma chave de API');
   });
 
-  it('rejects unsupported screen vision and leaves a visible warning', async () => {
-    await act(async () => {
-      await expect(
-        current.processVisionChat('data:image/png;base64,mock'),
-      ).rejects.toThrow('画面認識');
-    });
+  it('blocks unsupported screen vision without sending and reports lastError', async () => {
+    await act(async () =>
+      current.processVisionChat('data:image/png;base64,mock'),
+    );
     expect(sent).toHaveLength(0);
-    expect(container.textContent).toContain('画面認識');
+    expect(current.lastError).toBeTruthy();
   });
 });

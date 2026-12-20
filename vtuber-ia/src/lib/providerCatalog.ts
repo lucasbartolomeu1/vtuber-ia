@@ -315,7 +315,6 @@ export async function fetchLlmProviderModels(
 
 export async function fetchTtsProviderVoices(
   provider: TtsFallbackProviderConfig,
-  _geminiApiKey = '',
 ): Promise<CatalogFetchResult> {
   const fallback = [...SUGGESTED_TTS_VOICES[provider.id]];
 
