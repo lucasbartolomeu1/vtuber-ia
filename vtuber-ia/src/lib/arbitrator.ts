@@ -1,4 +1,3 @@
-import type { BondIdentity } from './kizunaBond';
 import {
   DEFAULT_TWITCH_ROLE_PRIORITY,
   getTwitchRoleRankIndex,
@@ -47,9 +46,6 @@ export interface ArbitratorQueueItem {
   authorRole?: TwitchChatRole;
   authorIsFounder?: boolean;
   chatSource?: ChatMessageSource;
-  bondIdentity?: BondIdentity;
-  bondMessage?: string;
-  bondAlreadyRecorded?: boolean;
   imageDataUrl?: string;
 }
 

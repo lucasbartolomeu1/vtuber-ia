@@ -75,11 +75,6 @@ export interface AiTabProps {
   updateCommentIntelligenceMinCommentsForLLMAnalysis: SettingsHook['updateCommentIntelligenceMinCommentsForLLMAnalysis'];
   updateCommentIntelligenceBlockHighRiskViewers: SettingsHook['updateCommentIntelligenceBlockHighRiskViewers'];
   updateCommentIntelligenceViewerBlockDurationMs: SettingsHook['updateCommentIntelligenceViewerBlockDurationMs'];
-  updateManneriEnabled: SettingsHook['updateManneriEnabled'];
-  updateManneriSimilarityThreshold: SettingsHook['updateManneriSimilarityThreshold'];
-  updateManneriLookbackWindow: SettingsHook['updateManneriLookbackWindow'];
-  updateManneriInterventionCooldownMs: SettingsHook['updateManneriInterventionCooldownMs'];
-  updateManneriMinMessageLength: SettingsHook['updateManneriMinMessageLength'];
   llmStatus?: ProviderRuntimeStatus;
   llmCooldowns?: ProviderCooldownMap;
   onResetProviderCooldowns?: () => void;
@@ -129,11 +124,6 @@ export function AiTab({
   updateCommentIntelligenceMinCommentsForLLMAnalysis,
   updateCommentIntelligenceBlockHighRiskViewers,
   updateCommentIntelligenceViewerBlockDurationMs,
-  updateManneriEnabled,
-  updateManneriSimilarityThreshold,
-  updateManneriLookbackWindow,
-  updateManneriInterventionCooldownMs,
-  updateManneriMinMessageLength,
   llmStatus,
   llmCooldowns,
   onResetProviderCooldowns,
@@ -149,11 +139,10 @@ export function AiTab({
   const [streamSections, setStreamSections] = useState({
     stream: true,
     commentIntelligence: true,
-    manneri: true,
   });
 
   const toggleStreamSection = (
-    key: 'stream' | 'commentIntelligence' | 'manneri',
+    key: 'stream' | 'commentIntelligence',
   ) => {
     setStreamSections((prev) => ({
       ...prev,
@@ -613,16 +602,13 @@ export function AiTab({
             <StreamSettings
               stream={settings.stream}
               commentIntelligence={settings.commentIntelligence}
-              manneri={settings.manneri}
               disabled={disabled}
               isExpanded={streamSections.stream}
               isCommentIntelligenceExpanded={streamSections.commentIntelligence}
-              isManneriExpanded={streamSections.manneri}
               onToggleExpand={() => toggleStreamSection('stream')}
               onToggleCommentIntelligence={() =>
                 toggleStreamSection('commentIntelligence')
               }
-              onToggleManneri={() => toggleStreamSection('manneri')}
               streamErrorMessage={streamErrorMessage}
               updateStreamPlatform={updateStreamPlatform}
               updateYoutubeApiKey={updateYoutubeApiKey}
@@ -663,15 +649,6 @@ export function AiTab({
               updateCommentIntelligenceViewerBlockDurationMs={
                 updateCommentIntelligenceViewerBlockDurationMs
               }
-              updateManneriEnabled={updateManneriEnabled}
-              updateManneriSimilarityThreshold={
-                updateManneriSimilarityThreshold
-              }
-              updateManneriLookbackWindow={updateManneriLookbackWindow}
-              updateManneriInterventionCooldownMs={
-                updateManneriInterventionCooldownMs
-              }
-              updateManneriMinMessageLength={updateManneriMinMessageLength}
             />
           </div>
         </details>

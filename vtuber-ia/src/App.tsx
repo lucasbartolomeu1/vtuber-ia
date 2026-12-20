@@ -6,7 +6,6 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { BondToastStack } from './components/BondToastStack';
 import type { ChatVoiceInputProps } from './components/ChatInput';
 import { ChatPanel } from './components/ChatPanel';
 import { SettingsPanel, type SettingsTab } from './components/SettingsPanel';
@@ -57,7 +56,6 @@ import {
 import { CUSTOM_PERSONALITY_ID } from './personalities';
 import { clampDialogDragDelta, type DialogDragPoint } from './lib/dialogDrag';
 import { getEmotionEffectAnchor } from './lib/emotionEffectAnchor';
-import { createBondIdentity } from './lib/kizunaBond';
 import {
   withMotionReactionId,
   type AvatarLookAtMode,
@@ -619,10 +617,6 @@ function ControlPanelApp() {
     cancelSpeech,
     processChat,
     processVisionChat,
-    bondToasts,
-    dismissBondToast,
-    recordBondMessage,
-    resetKizunaData,
     voiceStatus,
     llmStatus,
     llmCooldowns,
@@ -815,8 +809,6 @@ function ControlPanelApp() {
       const dispatchChat = (passiveFrame?: string) => {
         processChat(text, {
           imageDataUrl: passiveFrame,
-          bondIdentity: createBondIdentity('form', 'Você'),
-          bondMessage: text,
           messageMeta: { source: 'manual' },
         });
       };
@@ -954,20 +946,11 @@ function ControlPanelApp() {
         });
         return;
       }
-      const timestamp = new Date(comment.publishedAt).getTime();
-      void recordBondMessage(
-        createBondIdentity('youtube', comment.userName),
-        comment.userComment,
-        Number.isFinite(timestamp) ? timestamp : Date.now(),
-      ).catch((error) => {
-        console.error('Failed to record YouTube Kizuna interaction:', error);
-      });
       enqueueYouTubeComments([comment]);
     },
     [
       emergencyStopped,
       enqueueYouTubeComments,
-      recordBondMessage,
       recordSafetyLog,
       settingsHook.settings.safety,
     ],
@@ -1020,12 +1003,6 @@ function ControlPanelApp() {
         return;
       }
       triggerChatLookAt();
-      void recordBondMessage(
-        createBondIdentity('twitch', comment.userName),
-        comment.userComment,
-      ).catch((error) => {
-        console.error('Failed to record Twitch Kizuna interaction:', error);
-      });
       enqueueTwitchComments([comment]);
     },
     [
@@ -1033,7 +1010,6 @@ function ControlPanelApp() {
       enqueueTwitchComments,
       forgetViewerContext,
       memoryManager,
-      recordBondMessage,
       recordSafetyLog,
       settingsHook.settings.safety,
       triggerChatLookAt,
@@ -1573,8 +1549,6 @@ function ControlPanelApp() {
         onToggleSettings={toggleSettingsDialog}
       />
 
-      <BondToastStack toasts={bondToasts} onDismiss={dismissBondToast} />
-
       <ShortcutHelpDialog
         isOpen={shortcutsHelpOpen}
         onClose={() => setShortcutsHelpOpen(false)}
@@ -1756,7 +1730,6 @@ function ControlPanelApp() {
               onPreviewStageSubtitle={handlePreviewStageSubtitle}
               hardwareProfile={hardwareProfile}
               onBackgroundImageChange={handleBackgroundImageChange}
-              onResetKizunaData={resetKizunaData}
             />
           </div>
         </div>

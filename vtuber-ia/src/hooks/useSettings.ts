@@ -1,29 +1,20 @@
-import { migrateSavedLlmModel } from '../lib/llmModels';
-import { getOpenAiSpeakers } from '../lib/ttsModels';
 import {
-  AITuberOnAirCore,
   type OpenRouterTtsModel,
   type XaiReasoningEffort,
   getDefaultXaiReasoningEffort,
 } from '@aituber-onair/core';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DEFAULT_AVATAR_ID } from '../lib/avatarStorage';
+import type { FixedEmotion } from '../lib/emotionParser';
 import {
-  stripEmotionInstructionFromUserText,
-  type FixedEmotion,
-} from '../lib/emotionParser';
-import {
-  DEFAULT_AVATAR_MOTION_SETTINGS,
   normalizeAvatarMotionSettings,
   type AvatarMotionSettings,
 } from '../lib/avatarMotion';
 import {
   createDefaultAvatarEmotionExpressionMap,
   normalizeEmotionExpressionEntry,
-  normalizeEmotionExpressionMapsByAvatar,
   type EmotionExpressionMappingEntry,
 } from '../lib/emotionMapping';
-import { DEFAULT_PERSONALITY_ID } from '../personalities';
 import type {
   KokoroFallbackSettings,
   SpeechChunkMode,
@@ -31,21 +22,14 @@ import type {
 import {
   type EmotionEffectAnchor,
   normalizeEmotionEffectAnchor,
-  normalizeEmotionEffectAnchors,
 } from '../lib/emotionEffectAnchor';
-import {
-  DEFAULT_LOCAL_WHISPER_URL,
-  type LocalVoiceInputSettings,
-  type SttProvider,
-  normalizeLocalVoiceInputSettings,
-  type VoiceInputMode,
-  type VoiceInputService,
-  isSttProvider,
-  isVoiceInputMode,
-  isVoiceInputService,
+import type {
+  LocalVoiceInputSettings,
+  SttProvider,
+  VoiceInputMode,
+  VoiceInputService,
 } from '../lib/voiceInput';
 import {
-  DEFAULT_COGNITIVE_SETTINGS,
   normalizeCognitiveSettings,
   type CognitiveSettings,
 } from '../lib/cognitiveEngine';
@@ -58,24 +42,19 @@ import {
   type VrmEmotionEffect,
   type VrmReactionControlMode,
   type VrmReactionEmotion,
-  isVrmReactionControlMode,
-  normalizeVrmEmotionEffectMap,
 } from '../lib/vrmReactions';
 import { useOpenRouterCatalog } from '../openrouterCatalog';
 import {
-  DEFAULT_TWITCH_ROLE_PRIORITY,
   normalizeTwitchRolePriority,
   type TwitchChatRole,
 } from '../lib/twitchRoles';
 import {
-  DEFAULT_ARBITRATOR_SETTINGS,
   normalizeArbitratorSettings,
   type ArbitratorMode,
   type ArbitratorSettings,
 } from '../lib/arbitrator';
 import {
   DEFAULT_BLOCKED_TERMS,
-  DEFAULT_SAFETY_SETTINGS,
   normalizeSafetySettings,
   type SafetySettings,
 } from '../lib/safety';
@@ -85,34 +64,43 @@ import {
   type StageSettings,
 } from '../lib/stageMode';
 import {
-  DEFAULT_SYSTEM_SETTINGS,
   normalizeSystemSettings,
   type HardwareRecommendation,
   type SystemSettings,
 } from '../lib/hardwareProfile';
 import {
   DEFAULT_SCREEN_VISION_SETTINGS,
-  normalizeScreenVisionSettings,
   type ScreenVisionSettings,
 } from '../lib/screenVision';
 import {
-  DEFAULT_SOUNDBOARD_SETTINGS,
   normalizeSoundboardSettings,
   type SoundboardSettings,
 } from '../lib/soundboard';
 import {
-  DEFAULT_OBS_WEBSOCKET_SETTINGS,
   normalizeObsWebsocketSettings,
   type ObsWebsocketSettings,
 } from '../lib/obsWebsocket';
 import {
   createDefaultLlmFallbackProviders,
-  createDefaultTtsFallbackProviders,
   normalizeLlmFallbackProviders,
   normalizeTtsFallbackProviders,
   type LlmFallbackProviderConfig,
   type TtsFallbackProviderConfig,
 } from '../lib/providerFallback';
+import {
+  type ApiKeyProvider,
+  DEFAULT_OPENAI_COMPATIBLE_MODEL,
+  DEFAULT_OPENROUTER_MAX_CANDIDATES,
+  SETTINGS_STORAGE_KEY,
+  buildNextLlmProviderPatch,
+  buildNextTtsEnginePatch,
+  getDefaultSettings,
+  getOrderedModels,
+  normalizePositiveInteger,
+  normalizeTtsSettings,
+  parseStoredSettings,
+  serializeSettings,
+} from '../lib/settingsSchema';
 import type {
   AppSettings,
   ChatProviderOption,
@@ -120,509 +108,19 @@ import type {
   TTSEngineOption,
 } from '../types/settings';
 
-type ApiKeyProvider = Exclude<ChatProviderOption, 'gemini-nano'>;
-
-const STORAGE_KEY = 'react-vrm-app-settings';
-const DEFAULT_AIVIS_CLOUD_MODEL_UUID = '22e8ed77-94fe-4ef2-871f-a86f94e9a579';
-const DEFAULT_GEMINI_TTS_MODEL = 'gemini-3.8-flash-tts';
-const DEFAULT_GEMINI_TTS_LANGUAGE_CODE = 'ja-JP';
-const DEFAULT_OPENAI_COMPATIBLE_MODEL = 'local-model';
-const DEFAULT_OPENAI_COMPATIBLE_ENDPOINT =
-  'http://localhost:11434/v1/chat/completions';
-const DEFAULT_OPENAI_COMPATIBLE_TTS_ENDPOINT =
-  'http://localhost:8880/v1/audio/speech';
-const DEFAULT_UNREAL_SPEECH_TTS_ENDPOINT =
-  'https://api.v8.unrealspeech.com/stream';
-const DEFAULT_ELEVENLABS_TTS_ENDPOINT =
-  'https://api.elevenlabs.io/v1/text-to-speech';
-const DEFAULT_ELEVENLABS_MODEL = 'eleven_flash_v2_5';
-const DEFAULT_ELEVENLABS_OUTPUT_FORMAT = 'mp3_44100_128';
-const DEFAULT_FISH_AUDIO_TTS_ENDPOINT = '/api/fish-audio/v1/tts';
-const DEFAULT_FISH_AUDIO_VOICE_LIST_ENDPOINT = '/api/fish-audio/model';
-const DEFAULT_FISH_AUDIO_MODEL = 's2-pro';
-const DEFAULT_CARTESIA_TTS_ENDPOINT = 'https://api.cartesia.ai/tts/bytes';
-const DEFAULT_CARTESIA_VOICE_LIST_ENDPOINT = 'https://api.cartesia.ai/voices';
-const DEFAULT_CARTESIA_MODEL = 'sonic-3.6';
-const DEFAULT_INWORLD_TTS_ENDPOINT = 'https://api.inworld.ai/tts/v1/voice';
-const DEFAULT_INWORLD_MODEL = 'inworld-tts-2';
-const DEFAULT_INWORLD_AUDIO_ENCODING = 'MP3';
-const DEFAULT_INWORLD_SAMPLE_RATE_HERTZ = '48000';
-const DEFAULT_INWORLD_LANGUAGE = 'ja-JP';
-const DEFAULT_GRADIUM_TTS_ENDPOINT =
-  'https://api.gradium.ai/api/post/speech/tts';
-const DEFAULT_GRADIUM_OUTPUT_FORMAT = 'wav';
-const DEFAULT_OPENROUTER_TTS_ENDPOINT =
-  'https://openrouter.ai/api/v1/audio/speech';
-const DEFAULT_PIPER_PLUS_BASE_PATH = `${import.meta.env.BASE_URL}piper/`;
-const DEFAULT_PIPER_PLUS_MODEL_CONFIG_FILE = 'tsukuyomi-config.json';
-const DEFAULT_PIPER_PLUS_MODEL_FILE = 'tsukuyomi-wavlm-300epoch.onnx';
-const DEFAULT_PIPER_PLUS_VOICE_FILE = 'mei_normal.htsvoice';
-const DEFAULT_OPENROUTER_MAX_CANDIDATES = 1;
-
-function getOrderedModels(provider: ChatProviderOption): string[] {
-  const models = AITuberOnAirCore.getSupportedModels(provider);
-  if (provider === 'claude') {
-    return [...models].reverse();
-  }
-  return models;
-}
-
-function normalizePositiveInteger(
-  value: number | undefined,
-  fallback: number,
-): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return fallback;
-  }
-  return Math.max(1, Math.floor(value));
-}
-
-function normalizeModelIds(modelIds: string[]): string[] {
-  const normalized: string[] = [];
-  const seen = new Set<string>();
-
-  for (const modelId of modelIds) {
-    const trimmed = modelId.trim();
-    if (!trimmed || seen.has(trimmed)) {
-      continue;
-    }
-    seen.add(trimmed);
-    normalized.push(trimmed);
-  }
-
-  return normalized;
-}
-
-function normalizeOpenRouterDynamicFreeModels(
-  value: AppSettings['llm']['openRouterDynamicFreeModels'] | undefined,
-): NonNullable<AppSettings['llm']['openRouterDynamicFreeModels']> {
-  return {
-    // Legacy probe results are IDs only, never current availability or pricing.
-    models: normalizeModelIds(
-      Array.isArray(value?.models)
-        ? value.models.filter((id): id is string => typeof id === 'string')
-        : [],
-    ),
-    fetchedAt:
-      typeof value?.fetchedAt === 'number' && Number.isFinite(value.fetchedAt)
-        ? value.fetchedAt
-        : 0,
-    maxCandidates: normalizePositiveInteger(
-      value?.maxCandidates,
-      DEFAULT_OPENROUTER_MAX_CANDIDATES,
-    ),
-  };
-}
-
-function getDefaultSettings(): AppSettings {
-  return {
-    llm: {
-      provider: 'openai',
-      model: 'gpt-5.6-luna',
-      personalityId: DEFAULT_PERSONALITY_ID,
-      systemPrompt: '',
-      endpoint: DEFAULT_OPENAI_COMPATIBLE_ENDPOINT,
-      xaiReasoningEffort: 'none',
-      apiKeys: {
-        openai: '',
-        'openai-compatible': '',
-        openrouter: '',
-        gemini: '',
-        claude: '',
-        zai: '',
-        kimi: '',
-        xai: '',
-        deepseek: '',
-        mistral: '',
-        sakana: '',
-        sarashina: '',
-        plamo: '',
-      },
-      budgetPreset: 'free',
-      fallbackProviders: createDefaultLlmFallbackProviders(),
-      openRouterDynamicFreeModels: {
-        models: [],
-        fetchedAt: 0,
-        maxCandidates: DEFAULT_OPENROUTER_MAX_CANDIDATES,
-      },
-    },
-    tts: {
-      engine: 'openai' as TTSEngineOption,
-      speaker: 'alloy',
-      openAiModel: 'tts-1',
-      openAiCompatibleApiKey: '',
-      openAiCompatibleApiUrl: DEFAULT_OPENAI_COMPATIBLE_TTS_ENDPOINT,
-      openAiCompatibleModel: DEFAULT_OPENAI_COMPATIBLE_MODEL,
-      openAiCompatibleSpeed: '',
-      openAiCompatibleInstructions: '',
-      geminiTtsEnabled: true,
-      geminiTtsCustomVoiceId: '',
-      geminiTtsModel: 'gemini-3.8-flash-lite-tts',
-      geminiTtsLanguageCode: 'pt-BR',
-      geminiTtsPrompt: '',
-      speechChunkMode: 'sentence',
-      kokoroFallback: {
-        enabled: true,
-        apiUrl: 'http://localhost:8880/v1',
-        model: 'kokoro',
-        voice: 'pf_dora',
-        speed: '1.0',
-        apiKey: '',
-      },
-      fallbackProviders: createDefaultTtsFallbackProviders(),
-      aivisCloudApiKey: '',
-      aivisCloudModelUuid: DEFAULT_AIVIS_CLOUD_MODEL_UUID,
-      aivisCloudSpeakerUuid: '',
-      aivisCloudStyleId: '',
-      minimaxApiKey: '',
-      minimaxGroupId: '',
-      xaiLanguage: 'auto',
-      xaiCodec: 'mp3',
-      xaiSampleRate: 24000,
-      xaiBitRate: 128000,
-      unrealSpeechApiKey: '',
-      unrealSpeechApiUrl: DEFAULT_UNREAL_SPEECH_TTS_ENDPOINT,
-      unrealSpeechBitrate: '192k',
-      unrealSpeechSpeed: '',
-      unrealSpeechPitch: '',
-      unrealSpeechCodec: 'libmp3lame',
-      unrealSpeechTemperature: '',
-      elevenLabsApiKey: '',
-      elevenLabsApiUrl: DEFAULT_ELEVENLABS_TTS_ENDPOINT,
-      elevenLabsModel: DEFAULT_ELEVENLABS_MODEL,
-      elevenLabsOutputFormat: DEFAULT_ELEVENLABS_OUTPUT_FORMAT,
-      elevenLabsLanguageCode: '',
-      elevenLabsStability: '',
-      elevenLabsSimilarityBoost: '',
-      elevenLabsStyle: '',
-      elevenLabsUseSpeakerBoost: 'default',
-      elevenLabsSpeed: '',
-      elevenLabsSeed: '',
-      elevenLabsApplyTextNormalization: 'default',
-      fishAudioApiKey: '',
-      fishAudioApiUrl: DEFAULT_FISH_AUDIO_TTS_ENDPOINT,
-      fishAudioVoiceListApiUrl: DEFAULT_FISH_AUDIO_VOICE_LIST_ENDPOINT,
-      fishAudioModel: DEFAULT_FISH_AUDIO_MODEL,
-      fishAudioFormat: 'mp3',
-      fishAudioSampleRate: '44100',
-      fishAudioMp3Bitrate: '128',
-      fishAudioLatency: 'normal',
-      fishAudioSpeed: '',
-      cartesiaApiKey: '',
-      cartesiaApiUrl: DEFAULT_CARTESIA_TTS_ENDPOINT,
-      cartesiaVoiceListApiUrl: DEFAULT_CARTESIA_VOICE_LIST_ENDPOINT,
-      cartesiaModel: DEFAULT_CARTESIA_MODEL,
-      cartesiaLanguage: 'ja',
-      cartesiaOutputContainer: 'wav',
-      cartesiaSampleRate: '44100',
-      cartesiaMp3Bitrate: '128000',
-      inworldApiKey: '',
-      inworldApiUrl: DEFAULT_INWORLD_TTS_ENDPOINT,
-      inworldModel: DEFAULT_INWORLD_MODEL,
-      inworldAudioEncoding: DEFAULT_INWORLD_AUDIO_ENCODING,
-      inworldSampleRateHertz: DEFAULT_INWORLD_SAMPLE_RATE_HERTZ,
-      inworldBitRate: '',
-      inworldSpeakingRate: '',
-      inworldLanguage: DEFAULT_INWORLD_LANGUAGE,
-      inworldDeliveryMode: 'default',
-      inworldTemperature: '',
-      deepgramApiKey: '',
-      deepgramApiUrl: '/api/deepgram/v2/speak',
-      deepgramVoiceListApiUrl: '/api/deepgram/v2/models',
-      deepgramSpeed: '',
-      gradiumModel: 'default',
-      gradiumApiKey: '',
-      gradiumApiUrl: DEFAULT_GRADIUM_TTS_ENDPOINT,
-      gradiumOutputFormat: DEFAULT_GRADIUM_OUTPUT_FORMAT,
-      gradiumTemperature: '',
-      gradiumVoiceSimilarity: '',
-      gradiumPaddingBonus: '',
-      gradiumRewriteRules: '',
-      openRouterModel: '',
-      openRouterApiUrl: DEFAULT_OPENROUTER_TTS_ENDPOINT,
-      piperPlusBasePath: DEFAULT_PIPER_PLUS_BASE_PATH,
-      piperPlusModelConfigFile: DEFAULT_PIPER_PLUS_MODEL_CONFIG_FILE,
-      piperPlusModelFile: DEFAULT_PIPER_PLUS_MODEL_FILE,
-      piperPlusVoiceFile: DEFAULT_PIPER_PLUS_VOICE_FILE,
-      piperPlusSpeed: '',
-      piperPlusNoiseScale: '',
-      webSpeechRate: '1',
-      webSpeechPitch: '1',
-      webSpeechVolume: '1',
-      webSpeechLanguage: 'ja-JP',
-    },
-    visual: {
-      avatarId: DEFAULT_AVATAR_ID,
-      backgroundMode: 'default',
-      layoutMode: 'chat',
-      showInputInBroadcast: false,
-      lipSyncGain: 1.0,
-      expressionIntensity: 0.8,
-      vrmEmotionEffectAnchors: {},
-      vrmReactionControlMode: 'none',
-      vrmEmotionEffectMap: { ...DEFAULT_VRM_EMOTION_EFFECT_MAP },
-      vrmEmotionExpressionMaps: {},
-      motion: { ...DEFAULT_AVATAR_MOTION_SETTINGS },
-    },
-    screenVision: {
-      ...DEFAULT_SCREEN_VISION_SETTINGS,
-      privacyMasks: [],
-      localVlmTwoStage: { ...DEFAULT_SCREEN_VISION_SETTINGS.localVlmTwoStage },
-    },
-    stream: {
-      platform: 'none',
-      youtubeApiKey: '',
-      youtubeLiveId: '',
-      youtubeEnabled: false,
-      youtubeCommentIntervalMs: 20_000,
-      twitchClientId: '',
-      twitchAccessToken: '',
-      twitchChannel: '',
-      twitchEnabled: false,
-      twitchCommentIntervalMs: 20_000,
-      twitchMaxQueueSize: 30,
-      twitchMaxMessageAgeSec: 60,
-      twitchIgnoredUsers: '',
-      twitchRolePriority: [...DEFAULT_TWITCH_ROLE_PRIORITY],
-    },
-    commentIntelligence: {
-      enabled: true,
-      mode: 'rules',
-      useSameLLMSettings: true,
-      streamTopic: '',
-      streamTitle: '',
-      topicFilter: 'prefer',
-      maxCommentsPerBatch: 50,
-      analysisIntervalMs: 1000,
-      minCommentsForLLMAnalysis: 8,
-      blockHighRiskViewers: true,
-      viewerBlockDurationMs: 10 * 60 * 1000,
-      analysisEngine: 'llm',
-      jevTransport: 'openrouter',
-      typesafeApiKey: '',
-    },
-    manneri: {
-      enabled: true,
-      similarityThreshold: 0.75,
-      lookbackWindow: 10,
-      interventionCooldownMs: 5 * 60 * 1000,
-      minMessageLength: 10,
-    },
-    kizuna: {
-      enabled: false,
-    },
-    cognitive: { ...DEFAULT_COGNITIVE_SETTINGS },
-    voiceInput: {
-      local: normalizeLocalVoiceInputSettings(undefined),
-      mode: 'continuous',
-      service: 'browser',
-      sttProvider: 'browser',
-      sttApiKey: '',
-      localWhisperUrl: DEFAULT_LOCAL_WHISPER_URL,
-      bargeInEnabled: false,
-    },
-    arbitrator: { ...DEFAULT_ARBITRATOR_SETTINGS },
-    safety: {
-      ...DEFAULT_SAFETY_SETTINGS,
-      blockedTerms: [...DEFAULT_BLOCKED_TERMS],
-    },
-    stage: { ...DEFAULT_STAGE_SETTINGS },
-    system: { ...DEFAULT_SYSTEM_SETTINGS },
-    soundboard: { ...DEFAULT_SOUNDBOARD_SETTINGS },
-    obsWebsocket: {
-      ...DEFAULT_OBS_WEBSOCKET_SETTINGS,
-      allowedScenes: [],
-      allowedFilters: [],
-    },
-  };
-}
-
-function normalizeTtsSettings(tts: AppSettings['tts']): AppSettings['tts'] {
-  const openAiModel = tts.openAiModel?.trim() || 'tts-1';
-  return {
-    ...tts,
-    openAiModel,
-    geminiTtsModel: tts.geminiTtsModel?.trim() || DEFAULT_GEMINI_TTS_MODEL,
-    cartesiaModel: tts.cartesiaModel?.trim() || DEFAULT_CARTESIA_MODEL,
-    speaker:
-      tts.engine === 'openai' &&
-      !getOpenAiSpeakers(openAiModel).includes(tts.speaker)
-        ? 'alloy'
-        : tts.speaker,
-  };
-}
+export type { ApiKeyProvider };
+export { DEFAULT_OPENROUTER_MAX_CANDIDATES };
 
 function loadSettings(): AppSettings {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const saved = JSON.parse(raw) as Partial<AppSettings>;
-      const defaults = getDefaultSettings();
-      return {
-        llm: {
-          ...defaults.llm,
-          ...saved.llm,
-          systemPrompt:
-            typeof saved.llm?.systemPrompt === 'string'
-              ? stripEmotionInstructionFromUserText(saved.llm.systemPrompt)
-              : defaults.llm.systemPrompt,
-          personalityId:
-            typeof saved.llm?.personalityId === 'string' &&
-            saved.llm.personalityId.trim()
-              ? saved.llm.personalityId
-              : defaults.llm.personalityId,
-          model: migrateSavedLlmModel(
-            saved.llm?.provider ?? defaults.llm.provider,
-            saved.llm?.model ?? defaults.llm.model,
-          ),
-          apiKeys: { ...defaults.llm.apiKeys, ...saved.llm?.apiKeys },
-          fallbackProviders: normalizeLlmFallbackProviders(
-            saved.llm?.fallbackProviders,
-            {
-              geminiApiKey: saved.llm?.apiKeys?.gemini,
-              geminiModel:
-                saved.llm?.provider === 'gemini' ? saved.llm?.model : undefined,
-              mistralApiKey: saved.llm?.apiKeys?.mistral,
-              openrouterApiKey: saved.llm?.apiKeys?.openrouter,
-              openAiCompatibleApiKey: saved.llm?.apiKeys?.['openai-compatible'],
-              openAiCompatibleEndpoint: saved.llm?.endpoint,
-              openAiCompatibleModel:
-                saved.llm?.provider === 'openai-compatible'
-                  ? saved.llm?.model
-                  : undefined,
-            },
-          ),
-          openRouterDynamicFreeModels: normalizeOpenRouterDynamicFreeModels(
-            saved.llm?.openRouterDynamicFreeModels,
-          ),
-        },
-        tts: normalizeTtsSettings({
-          ...defaults.tts,
-          ...saved.tts,
-          geminiTtsEnabled:
-            typeof saved.tts?.geminiTtsEnabled === 'boolean'
-              ? saved.tts.geminiTtsEnabled
-              : defaults.tts.geminiTtsEnabled,
-          geminiTtsCustomVoiceId:
-            typeof saved.tts?.geminiTtsCustomVoiceId === 'string'
-              ? saved.tts.geminiTtsCustomVoiceId
-              : defaults.tts.geminiTtsCustomVoiceId,
-          speechChunkMode:
-            saved.tts?.speechChunkMode === 'response' ||
-            saved.tts?.speechChunkMode === 'sentence'
-              ? saved.tts.speechChunkMode
-              : defaults.tts.speechChunkMode,
-          kokoroFallback: {
-            ...defaults.tts.kokoroFallback,
-            ...saved.tts?.kokoroFallback,
-          },
-          fallbackProviders: normalizeTtsFallbackProviders(
-            saved.tts?.fallbackProviders,
-            {
-              geminiTtsEnabled: saved.tts?.geminiTtsEnabled,
-              geminiTtsModel: saved.tts?.geminiTtsModel,
-              geminiSpeaker: saved.tts?.speaker,
-              inworldApiKey: saved.tts?.inworldApiKey,
-              cartesiaApiKey: saved.tts?.cartesiaApiKey,
-              elevenLabsApiKey: saved.tts?.elevenLabsApiKey,
-              kokoroEnabled: saved.tts?.kokoroFallback?.enabled,
-              kokoroUrl: saved.tts?.kokoroFallback?.apiUrl,
-              kokoroModel: saved.tts?.kokoroFallback?.model,
-              kokoroVoice: saved.tts?.kokoroFallback?.voice,
-              kokoroApiKey: saved.tts?.kokoroFallback?.apiKey,
-            },
-          ),
-        }),
-        visual: {
-          ...defaults.visual,
-          ...saved.visual,
-          avatarId:
-            typeof saved.visual?.avatarId === 'string' &&
-            saved.visual.avatarId.trim()
-              ? saved.visual.avatarId.trim()
-              : defaults.visual.avatarId,
-          lipSyncGain:
-            typeof saved.visual?.lipSyncGain === 'number' &&
-            Number.isFinite(saved.visual.lipSyncGain)
-              ? Math.min(Math.max(saved.visual.lipSyncGain, 0.2), 2.0)
-              : defaults.visual.lipSyncGain,
-          expressionIntensity:
-            typeof saved.visual?.expressionIntensity === 'number' &&
-            Number.isFinite(saved.visual.expressionIntensity)
-              ? Math.min(Math.max(saved.visual.expressionIntensity, 0), 1.0)
-              : defaults.visual.expressionIntensity,
-          vrmEmotionEffectAnchors: normalizeEmotionEffectAnchors(
-            saved.visual?.vrmEmotionEffectAnchors,
-          ),
-          vrmReactionControlMode: isVrmReactionControlMode(
-            saved.visual?.vrmReactionControlMode,
-          )
-            ? saved.visual.vrmReactionControlMode
-            : defaults.visual.vrmReactionControlMode,
-          vrmEmotionEffectMap: normalizeVrmEmotionEffectMap(
-            saved.visual?.vrmEmotionEffectMap,
-          ),
-          vrmEmotionExpressionMaps: normalizeEmotionExpressionMapsByAvatar(
-            saved.visual?.vrmEmotionExpressionMaps,
-          ),
-          motion: normalizeAvatarMotionSettings(saved.visual?.motion),
-        },
-        screenVision: normalizeScreenVisionSettings(saved.screenVision),
-        stream: {
-          ...defaults.stream,
-          ...saved.stream,
-          twitchRolePriority: normalizeTwitchRolePriority(
-            saved.stream?.twitchRolePriority,
-          ),
-        },
-        commentIntelligence: {
-          ...defaults.commentIntelligence,
-          ...saved.commentIntelligence,
-        },
-        manneri: { ...defaults.manneri, ...saved.manneri },
-        kizuna: { ...defaults.kizuna, ...saved.kizuna },
-        cognitive: normalizeCognitiveSettings(saved.cognitive),
-        voiceInput: {
-          local: normalizeLocalVoiceInputSettings(saved.voiceInput?.local),
-          mode: isVoiceInputMode(saved.voiceInput?.mode)
-            ? saved.voiceInput.mode
-            : defaults.voiceInput.mode,
-          service: isVoiceInputService(saved.voiceInput?.service)
-            ? saved.voiceInput.service
-            : defaults.voiceInput.service,
-          sttProvider: isSttProvider(saved.voiceInput?.sttProvider)
-            ? saved.voiceInput.sttProvider
-            : defaults.voiceInput.sttProvider,
-          sttApiKey:
-            typeof saved.voiceInput?.sttApiKey === 'string'
-              ? saved.voiceInput.sttApiKey
-              : '',
-          localWhisperUrl:
-            typeof saved.voiceInput?.localWhisperUrl === 'string' &&
-            saved.voiceInput.localWhisperUrl.trim()
-              ? saved.voiceInput.localWhisperUrl.trim()
-              : DEFAULT_LOCAL_WHISPER_URL,
-          bargeInEnabled:
-            typeof saved.voiceInput?.bargeInEnabled === 'boolean'
-              ? saved.voiceInput.bargeInEnabled
-              : false,
-        },
-        arbitrator: normalizeArbitratorSettings(saved.arbitrator),
-        safety: normalizeSafetySettings(saved.safety),
-        stage: normalizeStageSettings(saved.stage),
-        system: normalizeSystemSettings(saved.system),
-        soundboard: normalizeSoundboardSettings(saved.soundboard),
-        obsWebsocket: normalizeObsWebsocketSettings(saved.obsWebsocket),
-      };
-    }
+    return parseStoredSettings(localStorage.getItem(SETTINGS_STORAGE_KEY));
   } catch {
-    // ignore parse errors
+    return getDefaultSettings();
   }
-  return getDefaultSettings();
 }
 
 function saveSettings(settings: AppSettings) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  localStorage.setItem(SETTINGS_STORAGE_KEY, serializeSettings(settings));
 }
 
 export function useSettings() {
@@ -647,30 +145,9 @@ export function useSettings() {
   }, [settings]);
 
   const updateLLMProvider = useCallback((provider: ChatProviderOption) => {
-    const models = getOrderedModels(provider);
-    const nextModel =
-      provider === 'openai-compatible'
-        ? DEFAULT_OPENAI_COMPATIBLE_MODEL
-        : provider === 'openai'
-          ? 'gpt-5.6-luna'
-          : provider === 'kimi'
-            ? 'kimi-k3.1-pro'
-            : models[0] || '';
     setSettings((prev) => ({
       ...prev,
-      llm: {
-        ...prev.llm,
-        provider,
-        model: nextModel,
-        xaiReasoningEffort:
-          provider === 'xai'
-            ? getDefaultXaiReasoningEffort(nextModel) || 'none'
-            : prev.llm.xaiReasoningEffort,
-        endpoint:
-          provider === 'openai-compatible'
-            ? prev.llm.endpoint || DEFAULT_OPENAI_COMPATIBLE_ENDPOINT
-            : prev.llm.endpoint,
-      },
+      llm: buildNextLlmProviderPatch(prev.llm, provider),
     }));
   }, []);
 
@@ -865,261 +342,9 @@ export function useSettings() {
   );
 
   const updateTTSEngine = useCallback((engine: TTSEngineOption) => {
-    const defaultSpeaker: Record<string, string> = {
-      openai: 'alloy',
-      geminiTts: 'Zephyr',
-      openaiCompatible: '',
-      voicepeak: 'f1',
-      voicevox: '',
-      aivisSpeech: '',
-      aivisCloud: DEFAULT_AIVIS_CLOUD_MODEL_UUID,
-      minimax: 'Japanese_IntellectualSenior',
-      xai: 'eve',
-      unrealSpeech: 'af_bella',
-      elevenLabs: '',
-      fishAudio: '',
-      cartesia: '',
-      inworld: '',
-      deepgram: 'flux-haley-en',
-      gradium: 'YTpq7expH9539ERJ',
-      // Preview voices are model-specific and must be chosen explicitly.
-      openRouter: '',
-      piperPlus: 'default',
-      webSpeech: '',
-      none: '',
-    };
     setSettings((prev) => ({
       ...prev,
-      tts: {
-        ...prev.tts,
-        engine,
-        speaker: defaultSpeaker[engine] ?? '',
-        openAiCompatibleApiUrl:
-          engine === 'openaiCompatible'
-            ? prev.tts.openAiCompatibleApiUrl ||
-              DEFAULT_OPENAI_COMPATIBLE_TTS_ENDPOINT
-            : prev.tts.openAiCompatibleApiUrl,
-        openAiCompatibleModel:
-          engine === 'openaiCompatible'
-            ? prev.tts.openAiCompatibleModel || DEFAULT_OPENAI_COMPATIBLE_MODEL
-            : prev.tts.openAiCompatibleModel,
-        openAiCompatibleSpeed:
-          engine === 'openaiCompatible'
-            ? prev.tts.openAiCompatibleSpeed || ''
-            : prev.tts.openAiCompatibleSpeed,
-        geminiTtsModel:
-          engine === 'geminiTts'
-            ? prev.tts.geminiTtsModel || DEFAULT_GEMINI_TTS_MODEL
-            : prev.tts.geminiTtsModel,
-        geminiTtsLanguageCode:
-          engine === 'geminiTts'
-            ? prev.tts.geminiTtsLanguageCode || DEFAULT_GEMINI_TTS_LANGUAGE_CODE
-            : prev.tts.geminiTtsLanguageCode,
-        geminiTtsPrompt:
-          engine === 'geminiTts'
-            ? prev.tts.geminiTtsPrompt || ''
-            : prev.tts.geminiTtsPrompt,
-        aivisCloudModelUuid:
-          engine === 'aivisCloud'
-            ? prev.tts.aivisCloudModelUuid || DEFAULT_AIVIS_CLOUD_MODEL_UUID
-            : prev.tts.aivisCloudModelUuid,
-        aivisCloudSpeakerUuid:
-          engine === 'aivisCloud'
-            ? prev.tts.aivisCloudSpeakerUuid || ''
-            : prev.tts.aivisCloudSpeakerUuid,
-        aivisCloudStyleId:
-          engine === 'aivisCloud'
-            ? prev.tts.aivisCloudStyleId || ''
-            : prev.tts.aivisCloudStyleId,
-        xaiLanguage:
-          engine === 'xai'
-            ? prev.tts.xaiLanguage || 'auto'
-            : prev.tts.xaiLanguage,
-        xaiCodec:
-          engine === 'xai' ? prev.tts.xaiCodec || 'mp3' : prev.tts.xaiCodec,
-        xaiSampleRate:
-          engine === 'xai'
-            ? prev.tts.xaiSampleRate || 24000
-            : prev.tts.xaiSampleRate,
-        xaiBitRate:
-          engine === 'xai'
-            ? prev.tts.xaiBitRate || 128000
-            : prev.tts.xaiBitRate,
-        unrealSpeechApiUrl:
-          engine === 'unrealSpeech'
-            ? prev.tts.unrealSpeechApiUrl || DEFAULT_UNREAL_SPEECH_TTS_ENDPOINT
-            : prev.tts.unrealSpeechApiUrl,
-        unrealSpeechBitrate:
-          engine === 'unrealSpeech'
-            ? prev.tts.unrealSpeechBitrate || '192k'
-            : prev.tts.unrealSpeechBitrate,
-        unrealSpeechCodec:
-          engine === 'unrealSpeech'
-            ? prev.tts.unrealSpeechCodec || 'libmp3lame'
-            : prev.tts.unrealSpeechCodec,
-        elevenLabsApiUrl:
-          engine === 'elevenLabs'
-            ? prev.tts.elevenLabsApiUrl || DEFAULT_ELEVENLABS_TTS_ENDPOINT
-            : prev.tts.elevenLabsApiUrl,
-        elevenLabsModel:
-          engine === 'elevenLabs'
-            ? prev.tts.elevenLabsModel || DEFAULT_ELEVENLABS_MODEL
-            : prev.tts.elevenLabsModel,
-        elevenLabsOutputFormat:
-          engine === 'elevenLabs'
-            ? prev.tts.elevenLabsOutputFormat ||
-              DEFAULT_ELEVENLABS_OUTPUT_FORMAT
-            : prev.tts.elevenLabsOutputFormat,
-        elevenLabsUseSpeakerBoost:
-          engine === 'elevenLabs'
-            ? prev.tts.elevenLabsUseSpeakerBoost || 'default'
-            : prev.tts.elevenLabsUseSpeakerBoost,
-        elevenLabsApplyTextNormalization:
-          engine === 'elevenLabs'
-            ? prev.tts.elevenLabsApplyTextNormalization || 'default'
-            : prev.tts.elevenLabsApplyTextNormalization,
-        fishAudioApiUrl:
-          engine === 'fishAudio'
-            ? prev.tts.fishAudioApiUrl || DEFAULT_FISH_AUDIO_TTS_ENDPOINT
-            : prev.tts.fishAudioApiUrl,
-        fishAudioVoiceListApiUrl:
-          engine === 'fishAudio'
-            ? prev.tts.fishAudioVoiceListApiUrl ||
-              DEFAULT_FISH_AUDIO_VOICE_LIST_ENDPOINT
-            : prev.tts.fishAudioVoiceListApiUrl,
-        fishAudioModel:
-          engine === 'fishAudio'
-            ? prev.tts.fishAudioModel || DEFAULT_FISH_AUDIO_MODEL
-            : prev.tts.fishAudioModel,
-        fishAudioFormat:
-          engine === 'fishAudio'
-            ? prev.tts.fishAudioFormat || 'mp3'
-            : prev.tts.fishAudioFormat,
-        fishAudioSampleRate:
-          engine === 'fishAudio'
-            ? prev.tts.fishAudioSampleRate || '44100'
-            : prev.tts.fishAudioSampleRate,
-        fishAudioMp3Bitrate:
-          engine === 'fishAudio'
-            ? prev.tts.fishAudioMp3Bitrate || '128'
-            : prev.tts.fishAudioMp3Bitrate,
-        fishAudioLatency:
-          engine === 'fishAudio'
-            ? prev.tts.fishAudioLatency || 'normal'
-            : prev.tts.fishAudioLatency,
-        cartesiaApiUrl:
-          engine === 'cartesia'
-            ? prev.tts.cartesiaApiUrl || DEFAULT_CARTESIA_TTS_ENDPOINT
-            : prev.tts.cartesiaApiUrl,
-        cartesiaVoiceListApiUrl:
-          engine === 'cartesia'
-            ? prev.tts.cartesiaVoiceListApiUrl ||
-              DEFAULT_CARTESIA_VOICE_LIST_ENDPOINT
-            : prev.tts.cartesiaVoiceListApiUrl,
-        cartesiaModel:
-          engine === 'cartesia'
-            ? prev.tts.cartesiaModel || DEFAULT_CARTESIA_MODEL
-            : prev.tts.cartesiaModel,
-        cartesiaLanguage:
-          engine === 'cartesia'
-            ? prev.tts.cartesiaLanguage || 'ja'
-            : prev.tts.cartesiaLanguage,
-        cartesiaOutputContainer:
-          engine === 'cartesia'
-            ? prev.tts.cartesiaOutputContainer || 'wav'
-            : prev.tts.cartesiaOutputContainer,
-        cartesiaSampleRate:
-          engine === 'cartesia'
-            ? prev.tts.cartesiaSampleRate || '44100'
-            : prev.tts.cartesiaSampleRate,
-        cartesiaMp3Bitrate:
-          engine === 'cartesia'
-            ? prev.tts.cartesiaMp3Bitrate || '128000'
-            : prev.tts.cartesiaMp3Bitrate,
-        inworldApiUrl:
-          engine === 'inworld'
-            ? prev.tts.inworldApiUrl || DEFAULT_INWORLD_TTS_ENDPOINT
-            : prev.tts.inworldApiUrl,
-        inworldModel:
-          engine === 'inworld'
-            ? prev.tts.inworldModel || DEFAULT_INWORLD_MODEL
-            : prev.tts.inworldModel,
-        inworldAudioEncoding:
-          engine === 'inworld'
-            ? prev.tts.inworldAudioEncoding || DEFAULT_INWORLD_AUDIO_ENCODING
-            : prev.tts.inworldAudioEncoding,
-        inworldSampleRateHertz:
-          engine === 'inworld'
-            ? prev.tts.inworldSampleRateHertz ||
-              DEFAULT_INWORLD_SAMPLE_RATE_HERTZ
-            : prev.tts.inworldSampleRateHertz,
-        inworldLanguage:
-          engine === 'inworld'
-            ? prev.tts.inworldLanguage || DEFAULT_INWORLD_LANGUAGE
-            : prev.tts.inworldLanguage,
-        inworldDeliveryMode:
-          engine === 'inworld'
-            ? prev.tts.inworldDeliveryMode || 'default'
-            : prev.tts.inworldDeliveryMode,
-        deepgramApiUrl: prev.tts.deepgramApiUrl || '/api/deepgram/v2/speak',
-        deepgramVoiceListApiUrl:
-          prev.tts.deepgramVoiceListApiUrl || '/api/deepgram/v2/models',
-        deepgramSpeed: prev.tts.deepgramSpeed || '',
-        gradiumModel: engine === 'gradium' ? 'default' : prev.tts.gradiumModel,
-        gradiumApiUrl:
-          engine === 'gradium'
-            ? prev.tts.gradiumApiUrl || DEFAULT_GRADIUM_TTS_ENDPOINT
-            : prev.tts.gradiumApiUrl,
-        gradiumOutputFormat:
-          engine === 'gradium'
-            ? prev.tts.gradiumOutputFormat || DEFAULT_GRADIUM_OUTPUT_FORMAT
-            : prev.tts.gradiumOutputFormat,
-        gradiumTemperature:
-          engine === 'gradium'
-            ? prev.tts.gradiumTemperature || ''
-            : prev.tts.gradiumTemperature,
-        gradiumVoiceSimilarity:
-          engine === 'gradium'
-            ? prev.tts.gradiumVoiceSimilarity || ''
-            : prev.tts.gradiumVoiceSimilarity,
-        gradiumPaddingBonus:
-          engine === 'gradium'
-            ? prev.tts.gradiumPaddingBonus || ''
-            : prev.tts.gradiumPaddingBonus,
-        gradiumRewriteRules:
-          engine === 'gradium'
-            ? prev.tts.gradiumRewriteRules || ''
-            : prev.tts.gradiumRewriteRules,
-        openRouterApiUrl:
-          engine === 'openRouter'
-            ? prev.tts.openRouterApiUrl || DEFAULT_OPENROUTER_TTS_ENDPOINT
-            : prev.tts.openRouterApiUrl,
-        piperPlusBasePath:
-          engine === 'piperPlus'
-            ? prev.tts.piperPlusBasePath || DEFAULT_PIPER_PLUS_BASE_PATH
-            : prev.tts.piperPlusBasePath,
-        piperPlusModelConfigFile:
-          engine === 'piperPlus'
-            ? prev.tts.piperPlusModelConfigFile ||
-              DEFAULT_PIPER_PLUS_MODEL_CONFIG_FILE
-            : prev.tts.piperPlusModelConfigFile,
-        piperPlusModelFile:
-          engine === 'piperPlus'
-            ? prev.tts.piperPlusModelFile || DEFAULT_PIPER_PLUS_MODEL_FILE
-            : prev.tts.piperPlusModelFile,
-        piperPlusVoiceFile:
-          engine === 'piperPlus'
-            ? prev.tts.piperPlusVoiceFile || DEFAULT_PIPER_PLUS_VOICE_FILE
-            : prev.tts.piperPlusVoiceFile,
-        piperPlusSpeed:
-          engine === 'piperPlus'
-            ? prev.tts.piperPlusSpeed || ''
-            : prev.tts.piperPlusSpeed,
-        piperPlusNoiseScale:
-          engine === 'piperPlus'
-            ? prev.tts.piperPlusNoiseScale || ''
-            : prev.tts.piperPlusNoiseScale,
-      },
+      tts: buildNextTtsEnginePatch(prev.tts, engine),
     }));
   }, []);
 
@@ -1859,78 +1084,6 @@ export function useSettings() {
     [],
   );
 
-  const updateManneriEnabled = useCallback((enabled: boolean) => {
-    setSettings((prev) => ({
-      ...prev,
-      manneri: { ...prev.manneri, enabled },
-    }));
-  }, []);
-
-  const updateKizunaEnabled = useCallback((enabled: boolean) => {
-    setSettings((prev) => ({
-      ...prev,
-      kizuna: { ...prev.kizuna, enabled },
-    }));
-  }, []);
-
-  const updateManneriSimilarityThreshold = useCallback(
-    (similarityThreshold: number) => {
-      setSettings((prev) => ({
-        ...prev,
-        manneri: {
-          ...prev.manneri,
-          similarityThreshold: Math.min(1, Math.max(0.1, similarityThreshold)),
-        },
-      }));
-    },
-    [],
-  );
-
-  const updateManneriLookbackWindow = useCallback((lookbackWindow: number) => {
-    setSettings((prev) => ({
-      ...prev,
-      manneri: {
-        ...prev.manneri,
-        lookbackWindow: normalizePositiveInteger(
-          lookbackWindow,
-          getDefaultSettings().manneri.lookbackWindow,
-        ),
-      },
-    }));
-  }, []);
-
-  const updateManneriInterventionCooldownMs = useCallback(
-    (interventionCooldownMs: number) => {
-      setSettings((prev) => ({
-        ...prev,
-        manneri: {
-          ...prev.manneri,
-          interventionCooldownMs: normalizePositiveInteger(
-            interventionCooldownMs,
-            getDefaultSettings().manneri.interventionCooldownMs,
-          ),
-        },
-      }));
-    },
-    [],
-  );
-
-  const updateManneriMinMessageLength = useCallback(
-    (minMessageLength: number) => {
-      setSettings((prev) => ({
-        ...prev,
-        manneri: {
-          ...prev.manneri,
-          minMessageLength: normalizePositiveInteger(
-            minMessageLength,
-            getDefaultSettings().manneri.minMessageLength,
-          ),
-        },
-      }));
-    },
-    [],
-  );
-
   const updateLocalVoiceInput = useCallback(
     (local: LocalVoiceInputSettings) => {
       setSettings((prev) => ({
@@ -2364,12 +1517,6 @@ export function useSettings() {
     updateCommentIntelligenceMinCommentsForLLMAnalysis,
     updateCommentIntelligenceBlockHighRiskViewers,
     updateCommentIntelligenceViewerBlockDurationMs,
-    updateManneriEnabled,
-    updateManneriSimilarityThreshold,
-    updateManneriLookbackWindow,
-    updateManneriInterventionCooldownMs,
-    updateManneriMinMessageLength,
-    updateKizunaEnabled,
     getApiKeyForProvider,
   };
 }

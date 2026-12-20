@@ -18,7 +18,6 @@ function Harness() {
       isProcessing={false}
       backgroundImageUrl={null}
       onBackgroundImageChange={() => undefined}
-      onResetKizunaData={async () => undefined}
       screenVisionController={
         {} as Parameters<typeof SettingsPanel>[0]['screenVisionController']
       }

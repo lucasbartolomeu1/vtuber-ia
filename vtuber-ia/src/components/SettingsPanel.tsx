@@ -122,12 +122,6 @@ export function SettingsPanel({
   updateCommentIntelligenceMinCommentsForLLMAnalysis,
   updateCommentIntelligenceBlockHighRiskViewers,
   updateCommentIntelligenceViewerBlockDurationMs,
-  updateManneriEnabled,
-  updateManneriSimilarityThreshold,
-  updateManneriLookbackWindow,
-  updateManneriInterventionCooldownMs,
-  updateManneriMinMessageLength,
-  updateKizunaEnabled,
   updateArbitratorMode,
   updateArbitratorMuted,
   updateArbitratorIdlePromptEnabled,
@@ -173,7 +167,6 @@ export function SettingsPanel({
   obsWebsocket,
   onTestAudioPlay,
   onBackgroundImageChange,
-  onResetKizunaData,
 }: SettingsPanelProps) {
   const disabled = isProcessing;
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
@@ -367,13 +360,6 @@ export function SettingsPanel({
           updateCommentIntelligenceViewerBlockDurationMs={
             updateCommentIntelligenceViewerBlockDurationMs
           }
-          updateManneriEnabled={updateManneriEnabled}
-          updateManneriSimilarityThreshold={updateManneriSimilarityThreshold}
-          updateManneriLookbackWindow={updateManneriLookbackWindow}
-          updateManneriInterventionCooldownMs={
-            updateManneriInterventionCooldownMs
-          }
-          updateManneriMinMessageLength={updateManneriMinMessageLength}
           llmStatus={llmStatus}
           llmCooldowns={llmCooldowns}
           onResetProviderCooldowns={onResetProviderCooldowns}
@@ -391,8 +377,6 @@ export function SettingsPanel({
           settings={settings}
           updateLLMPersonalityId={updateLLMPersonalityId}
           updateLLMSystemPrompt={updateLLMSystemPrompt}
-          updateKizunaEnabled={updateKizunaEnabled}
-          onResetKizunaData={onResetKizunaData}
           personalitiesManager={personalitiesManager}
           avatarLibrary={avatarLibrary}
           kokoroVoices={kokoroVoices}

@@ -55,8 +55,6 @@ beforeEach(async () => {
         ],
       },
       tts: { engine: 'none' },
-      manneri: { enabled: false },
-      kizuna: { enabled: false },
     }),
   );
   models = [model];

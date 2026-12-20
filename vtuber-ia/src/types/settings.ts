@@ -251,18 +251,6 @@ export interface CommentIntelligenceSettings {
   typesafeApiKey: string;
 }
 
-export interface ManneriSettings {
-  enabled: boolean;
-  similarityThreshold: number;
-  lookbackWindow: number;
-  interventionCooldownMs: number;
-  minMessageLength: number;
-}
-
-export interface KizunaSettings {
-  enabled: boolean;
-}
-
 export interface VisualSettings {
   avatarId: string;
   backgroundMode: 'default' | 'green';
@@ -288,14 +276,13 @@ export interface VoiceInputSettings {
 }
 
 export interface AppSettings {
+  schemaVersion?: number;
   llm: LLMSettings;
   tts: TTSSettings;
   visual: VisualSettings;
   screenVision: ScreenVisionSettings;
   stream: StreamSettings;
   commentIntelligence: CommentIntelligenceSettings;
-  manneri: ManneriSettings;
-  kizuna: KizunaSettings;
   cognitive: CognitiveSettings;
   voiceInput: VoiceInputSettings;
   arbitrator: ArbitratorSettings;

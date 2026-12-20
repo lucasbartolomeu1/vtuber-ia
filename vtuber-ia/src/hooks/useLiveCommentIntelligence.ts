@@ -28,7 +28,6 @@ import type { YouTubeChatMessage } from '../services/youtube/youtubeService';
 import type { ChatMessage, ChatMessageSource } from '../types/chat';
 import type { AppSettings, ChatProviderOption } from '../types/settings';
 import { useInterval } from './useInterval';
-import { createBondIdentity, type BondIdentity } from '../lib/kizunaBond';
 import {
   DEFAULT_TWITCH_MAX_MESSAGE_AGE_SEC,
   DEFAULT_TWITCH_MAX_QUEUE_SIZE,
@@ -52,9 +51,6 @@ type ProcessChat = (
   text: string,
   options?: {
     displayText?: string;
-    bondIdentity?: BondIdentity;
-    bondMessage?: string;
-    bondAlreadyRecorded?: boolean;
     messageMeta?: {
       source?: ChatMessageSource;
       authorName?: string;
@@ -74,7 +70,6 @@ export interface SelectedLiveCommentPayload {
   platform: 'twitch' | 'youtube';
   twitchRole?: TwitchChatRole;
   twitchIsFounder?: boolean;
-  bondIdentity: BondIdentity;
 }
 
 type UseLiveCommentIntelligenceParams = {
@@ -387,9 +382,6 @@ export function useLiveCommentIntelligence({
         ? `[${getTwitchRoleLabel(twitchRole, twitchIsFounder)}] `
         : '';
       const displayText = `${platformLabel} · ${rolePrefix}${authorName}: ${selected.text}`;
-      const bondSource = isTwitch ? 'twitch' : 'youtube';
-
-      const bondIdentity = createBondIdentity(bondSource, authorName);
 
       if (onSelectedComment) {
         onSelectedComment({
@@ -405,16 +397,12 @@ export function useLiveCommentIntelligence({
                 twitchIsFounder,
               }
             : {}),
-          bondIdentity,
         });
         return;
       }
 
       await processChat(promptForCore, {
         displayText,
-        bondIdentity,
-        bondMessage: selected.text,
-        bondAlreadyRecorded: true,
         messageMeta: {
           source: isTwitch ? 'twitch' : 'youtube',
           authorName,

@@ -12,7 +12,6 @@ import {
   type ArbitratorMode,
   type ArbitratorQueueItem,
 } from '../lib/arbitrator';
-import { createBondIdentity, type BondIdentity } from '../lib/kizunaBond';
 import type { TwitchChatRole } from '../lib/twitchRoles';
 import type { ChatMessageSource } from '../types/chat';
 import type { SelectedLiveCommentPayload } from './useLiveCommentIntelligence';
@@ -23,9 +22,6 @@ type ProcessChatFn = (
   options?: {
     displayText?: string;
     imageDataUrl?: string;
-    bondIdentity?: BondIdentity;
-    bondMessage?: string;
-    bondAlreadyRecorded?: boolean;
     messageMeta?: {
       source?: ChatMessageSource;
       authorName?: string;
@@ -121,8 +117,6 @@ export function useArbitrator({
         createdAt: Date.now(),
         authorName: 'Streamer',
         chatSource: 'mic',
-        bondIdentity: createBondIdentity('form', 'Streamer'),
-        bondMessage: trimmed,
         ...(imageDataUrl ? { imageDataUrl } : {}),
       };
 
@@ -182,9 +176,6 @@ export function useArbitrator({
         authorRole: payload.twitchRole,
         authorIsFounder: payload.twitchIsFounder,
         chatSource: payload.platform,
-        bondIdentity: payload.bondIdentity,
-        bondMessage: payload.rawText,
-        bondAlreadyRecorded: true,
       };
 
       setQueue((prev) =>
@@ -238,9 +229,6 @@ export function useArbitrator({
         : processChat(nextItem.promptText, {
             displayText: nextItem.displayText,
             imageDataUrl: nextItem.imageDataUrl,
-            bondIdentity: nextItem.bondIdentity,
-            bondMessage: nextItem.bondMessage,
-            bondAlreadyRecorded: nextItem.bondAlreadyRecorded,
             messageMeta: {
               source: nextItem.chatSource,
               authorName: nextItem.authorName,

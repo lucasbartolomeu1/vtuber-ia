@@ -1,7 +1,7 @@
 {
   "name": "vtuber-ia",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,8 +13,6 @@
   "dependencies": {
     "@aituber-onair/comment-intelligence": "^0.0.9",
     "@aituber-onair/core": "^0.26.33",
-    "@aituber-onair/kizuna": "^0.0.4",
-    "@aituber-onair/manneri": "^0.4.0",
     "@aituber-onair/transcription": "^0.0.4",
     "@pixiv/three-vrm-animation": "^3.4.5",
     "react": "^19.2.0",

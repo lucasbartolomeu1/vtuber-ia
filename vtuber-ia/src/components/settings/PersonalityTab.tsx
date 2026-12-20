@@ -38,8 +38,6 @@ export interface PersonalityTabProps {
   settings: SettingsHook['settings'];
   updateLLMPersonalityId: SettingsHook['updateLLMPersonalityId'];
   updateLLMSystemPrompt: SettingsHook['updateLLMSystemPrompt'];
-  updateKizunaEnabled: SettingsHook['updateKizunaEnabled'];
-  onResetKizunaData: () => Promise<void>;
   personalitiesManager?: PersonalitiesController;
   avatarLibrary?: AvatarLibraryController;
   kokoroVoices: ReturnType<typeof useKokoroVoices>;
@@ -54,8 +52,6 @@ export function PersonalityTab({
   settings,
   updateLLMPersonalityId,
   updateLLMSystemPrompt,
-  updateKizunaEnabled,
-  onResetKizunaData,
   personalitiesManager,
   avatarLibrary,
   kokoroVoices,
@@ -106,9 +102,6 @@ export function PersonalityTab({
   const [systemPromptDraft, setSystemPromptDraft] = useState(
     settings.llm.systemPrompt,
   );
-  const [kizunaResetState, setKizunaResetState] = useState<
-    'idle' | 'confirming' | 'resetting' | 'success' | 'error'
-  >('idle');
 
   const commitSystemPrompt = () => {
     if (systemPromptDraft !== settings.llm.systemPrompt) {
@@ -193,16 +186,6 @@ export function PersonalityTab({
     }
     const found = storedAvatars.find((avatar) => avatar.id === avatarId);
     return found ? found.name : 'Avatar indisponível (usará o padrão)';
-  };
-
-  const handleConfirmKizunaReset = async () => {
-    setKizunaResetState('resetting');
-    try {
-      await onResetKizunaData();
-      setKizunaResetState('success');
-    } catch {
-      setKizunaResetState('error');
-    }
   };
 
   return (
@@ -555,91 +538,6 @@ export function PersonalityTab({
             Salvo automaticamente ao sair do campo.
           </p>
         </div>
-
-        <details className="settings-advanced">
-          <summary>Opções avançadas de personalidade</summary>
-          <div className="settings-advanced-body">
-            <div className="settings-field settings-kizuna-field">
-              <label htmlFor="kizuna-enabled">
-                <input
-                  id="kizuna-enabled"
-                  type="checkbox"
-                  checked={settings.kizuna.enabled}
-                  onChange={(event) =>
-                    updateKizunaEnabled(event.target.checked)
-                  }
-                  disabled={disabled}
-                />
-                Registrar afinidade por espectador (Kizuna)
-              </label>
-              <p className="settings-field-hint">
-                Lembra quantas vezes cada pessoa conversou e ajusta o tom de
-                proximidade.
-              </p>
-              <div className="settings-kizuna-reset">
-                {kizunaResetState === 'confirming' ? (
-                  <div
-                    className="settings-kizuna-reset-confirmation"
-                    role="group"
-                    aria-label="Confirmação para limpar dados do Kizuna"
-                  >
-                    <p>
-                      Tem certeza que deseja apagar os dados de afinidade?
-                    </p>
-                    <div className="settings-kizuna-reset-actions">
-                      <button
-                        type="button"
-                        className="settings-action-button settings-kizuna-reset-button"
-                        onClick={() => void handleConfirmKizunaReset()}
-                        disabled={disabled}
-                      >
-                        Confirmar limpeza
-                      </button>
-                      <button
-                        type="button"
-                        className="settings-clear-button"
-                        onClick={() => setKizunaResetState('idle')}
-                        disabled={disabled}
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="settings-action-button settings-kizuna-reset-button"
-                    onClick={() => setKizunaResetState('confirming')}
-                    disabled={disabled || kizunaResetState === 'resetting'}
-                  >
-                    {kizunaResetState === 'resetting'
-                      ? 'Limpando...'
-                      : 'Limpar dados de afinidade'}
-                  </button>
-                )}
-                {kizunaResetState === 'success' && (
-                  <p
-                    className="settings-kizuna-reset-status is-success"
-                    role="status"
-                    aria-live="polite"
-                  >
-                    Dados de afinidade apagados.
-                  </p>
-                )}
-                {kizunaResetState === 'error' && (
-                  <p
-                    className="settings-kizuna-reset-status is-error"
-                    role="status"
-                    aria-live="polite"
-                  >
-                    Não foi possível apagar os dados salvos. Verifique as
-                    permissões do navegador.
-                  </p>
-                )}
-              </div>
-            </div>
-          </div>
-        </details>
       </div>
     </div>
   );

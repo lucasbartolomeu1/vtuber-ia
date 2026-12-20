@@ -1,6 +1,5 @@
 import type {
   CommentIntelligenceSettings,
-  ManneriSettings,
   StreamSettings,
   StreamingPlatformOption,
 } from '../types/settings';
@@ -9,35 +8,21 @@ const STREAM_INTERVAL_OPTIONS = [5000, 10000, 20000, 30000, 60000] as const;
 const COMMENT_ANALYSIS_INTERVAL_OPTIONS = [1000, 2000, 5000, 10000] as const;
 const COMMENT_BATCH_SIZE_OPTIONS = [10, 25, 50, 100, 200] as const;
 const COMMENT_LLM_MIN_COMMENTS_OPTIONS = [4, 8, 12, 20] as const;
-const MANNERI_SIMILARITY_THRESHOLD_OPTIONS = [
-  0.6, 0.7, 0.75, 0.8, 0.9,
-] as const;
-const MANNERI_LOOKBACK_WINDOW_OPTIONS = [4, 6, 8, 10, 15, 20] as const;
-const MANNERI_MIN_MESSAGE_LENGTH_OPTIONS = [4, 8, 10, 16, 24] as const;
 const VIEWER_BLOCK_DURATION_OPTIONS = [
   { label: '1 min', value: 60 * 1000 },
   { label: '5 min', value: 5 * 60 * 1000 },
   { label: '10 min', value: 10 * 60 * 1000 },
   { label: '30 min', value: 30 * 60 * 1000 },
 ] as const;
-const MANNERI_COOLDOWN_OPTIONS = [
-  { label: '1 min', value: 60 * 1000 },
-  { label: '3 min', value: 3 * 60 * 1000 },
-  { label: '5 min', value: 5 * 60 * 1000 },
-  { label: '10 min', value: 10 * 60 * 1000 },
-] as const;
 
 interface StreamSettingsProps {
   stream: StreamSettings;
   commentIntelligence: CommentIntelligenceSettings;
-  manneri: ManneriSettings;
   disabled: boolean;
   isExpanded: boolean;
   isCommentIntelligenceExpanded: boolean;
-  isManneriExpanded: boolean;
   onToggleExpand: () => void;
   onToggleCommentIntelligence: () => void;
-  onToggleManneri: () => void;
   streamErrorMessage?: string;
   updateStreamPlatform: (platform: StreamingPlatformOption) => void;
   updateYoutubeApiKey: (value: string) => void;
@@ -71,24 +56,16 @@ interface StreamSettingsProps {
   updateCommentIntelligenceMinCommentsForLLMAnalysis: (value: number) => void;
   updateCommentIntelligenceBlockHighRiskViewers: (value: boolean) => void;
   updateCommentIntelligenceViewerBlockDurationMs: (value: number) => void;
-  updateManneriEnabled: (value: boolean) => void;
-  updateManneriSimilarityThreshold: (value: number) => void;
-  updateManneriLookbackWindow: (value: number) => void;
-  updateManneriInterventionCooldownMs: (value: number) => void;
-  updateManneriMinMessageLength: (value: number) => void;
 }
 
 export function StreamSettings({
   stream,
   commentIntelligence,
-  manneri,
   disabled,
   isExpanded,
   isCommentIntelligenceExpanded,
-  isManneriExpanded,
   onToggleExpand,
   onToggleCommentIntelligence,
-  onToggleManneri,
   streamErrorMessage,
   updateStreamPlatform,
   updateYoutubeApiKey,
@@ -109,17 +86,11 @@ export function StreamSettings({
   updateCommentIntelligenceMinCommentsForLLMAnalysis,
   updateCommentIntelligenceBlockHighRiskViewers,
   updateCommentIntelligenceViewerBlockDurationMs,
-  updateManneriEnabled,
-  updateManneriSimilarityThreshold,
-  updateManneriLookbackWindow,
-  updateManneriInterventionCooldownMs,
-  updateManneriMinMessageLength,
 }: StreamSettingsProps) {
   const isYoutubeSelected = stream.platform === 'youtube';
   const isTwitchSelected = stream.platform === 'twitch';
   const isTwitchReady = !!stream.twitchChannel.trim();
   const commentControlsDisabled = disabled || !commentIntelligence.enabled;
-  const manneriControlsDisabled = disabled || !manneri.enabled;
 
   return (
     <>
@@ -596,126 +567,6 @@ export function StreamSettings({
                 {VIEWER_BLOCK_DURATION_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </>
-        )}
-      </div>
-
-      <div className="settings-section">
-        <button
-          type="button"
-          className="settings-section-toggle"
-          onClick={onToggleManneri}
-          aria-expanded={isManneriExpanded}
-        >
-          <h3>Anti-repetição (Manneri)</h3>
-          <span
-            className={`settings-section-chevron${isManneriExpanded ? ' is-open' : ''}`}
-          >
-            ⌄
-          </span>
-        </button>
-
-        {isManneriExpanded && (
-          <>
-            <div className="settings-field">
-              <label htmlFor="manneri-enabled">
-                <input
-                  id="manneri-enabled"
-                  type="checkbox"
-                  checked={manneri.enabled}
-                  onChange={(event) =>
-                    updateManneriEnabled(event.target.checked)
-                  }
-                  disabled={disabled}
-                  style={{ marginRight: 8 }}
-                />
-                Ativar anti-repetição
-              </label>
-              <p className="settings-field-hint">
-                Quando a conversa fica repetitiva, sugere internamente variar o assunto antes da próxima resposta.
-              </p>
-            </div>
-
-            <div className="settings-field">
-              <label htmlFor="manneri-similarity-threshold">
-                Limite de similaridade
-              </label>
-              <select
-                id="manneri-similarity-threshold"
-                value={manneri.similarityThreshold}
-                onChange={(event) =>
-                  updateManneriSimilarityThreshold(Number(event.target.value))
-                }
-                disabled={manneriControlsDisabled}
-              >
-                {MANNERI_SIMILARITY_THRESHOLD_OPTIONS.map((threshold) => (
-                  <option key={threshold} value={threshold}>
-                    {Math.round(threshold * 100)}%
-                  </option>
-                ))}
-              </select>
-              <p className="settings-field-hint">
-                Valores menores intervêm mais cedo; valores maiores só em repetições fortes.
-              </p>
-            </div>
-
-            <div className="settings-field">
-              <label htmlFor="manneri-lookback-window">Mensagens recentes analisadas</label>
-              <select
-                id="manneri-lookback-window"
-                value={manneri.lookbackWindow}
-                onChange={(event) =>
-                  updateManneriLookbackWindow(Number(event.target.value))
-                }
-                disabled={manneriControlsDisabled}
-              >
-                {MANNERI_LOOKBACK_WINDOW_OPTIONS.map((lookbackWindow) => (
-                  <option key={lookbackWindow} value={lookbackWindow}>
-                    {lookbackWindow}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="settings-field">
-              <label htmlFor="manneri-cooldown">Intervalo entre intervenções</label>
-              <select
-                id="manneri-cooldown"
-                value={manneri.interventionCooldownMs}
-                onChange={(event) =>
-                  updateManneriInterventionCooldownMs(
-                    Number(event.target.value),
-                  )
-                }
-                disabled={manneriControlsDisabled}
-              >
-                {MANNERI_COOLDOWN_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="settings-field">
-              <label htmlFor="manneri-min-message-length">
-                Tamanho mínimo da mensagem
-              </label>
-              <select
-                id="manneri-min-message-length"
-                value={manneri.minMessageLength}
-                onChange={(event) =>
-                  updateManneriMinMessageLength(Number(event.target.value))
-                }
-                disabled={manneriControlsDisabled}
-              >
-                {MANNERI_MIN_MESSAGE_LENGTH_OPTIONS.map((minMessageLength) => (
-                  <option key={minMessageLength} value={minMessageLength}>
-                    {minMessageLength}
                   </option>
                 ))}
               </select>

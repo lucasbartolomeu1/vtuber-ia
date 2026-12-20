@@ -81,7 +81,6 @@ export interface SettingsPanelProps extends SettingsHook {
   onPreviewStageSubtitle?: (text: string) => void;
   hardwareProfile?: UseHardwareProfileResult;
   onBackgroundImageChange: (file: File | null) => void;
-  onResetKizunaData: () => Promise<void>;
 }
 
 export type SectionKey =
@@ -90,8 +89,7 @@ export type SectionKey =
   | 'visual'
   | 'emotionEffects'
   | 'stream'
-  | 'commentIntelligence'
-  | 'manneri';
+  | 'commentIntelligence';
 
 export interface VoiceSpeaker {
   name: string;
