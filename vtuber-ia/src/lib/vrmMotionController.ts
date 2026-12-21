@@ -58,8 +58,11 @@ export interface VrmRigMetrics {
   forearmRatio: number;
 }
 
+export type AvatarRigPreset = 'standard' | 'seed-san' | 'sakurada' | 'arthur';
+
 export interface AvatarMotionProfile {
   id: string;
+  rigPreset: AvatarRigPreset;
   swayScale: number;
   speakingBodyScale: number;
   speakingArmScale: number;
@@ -137,6 +140,7 @@ const BUILT_IN_AVATAR_PROFILES: Readonly<
 > = {
   'default-miko': {
     id: 'default-miko',
+    rigPreset: 'standard',
     swayScale: 1.0,
     speakingBodyScale: 1.0,
     speakingArmScale: 0.95,
@@ -148,6 +152,7 @@ const BUILT_IN_AVATAR_PROFILES: Readonly<
   },
   'default-vrm1-sample': {
     id: 'default-vrm1-sample',
+    rigPreset: 'standard',
     swayScale: 0.78,
     speakingBodyScale: 0.75,
     speakingArmScale: 0.68,
@@ -159,6 +164,7 @@ const BUILT_IN_AVATAR_PROFILES: Readonly<
   },
   'default-seed-san': {
     id: 'default-seed-san',
+    rigPreset: 'seed-san',
     swayScale: 0.88,
     speakingBodyScale: 0.85,
     speakingArmScale: 0.8,
@@ -177,6 +183,7 @@ const BUILT_IN_AVATAR_PROFILES: Readonly<
   },
   'default-sakurada-fumiriya': {
     id: 'default-sakurada-fumiriya',
+    rigPreset: 'sakurada',
     swayScale: 0.72,
     speakingBodyScale: 0.72,
     speakingArmScale: 0.68,
@@ -195,9 +202,10 @@ const BUILT_IN_AVATAR_PROFILES: Readonly<
   },
   'default-arthur-rocketbox': {
     id: 'default-arthur-rocketbox',
+    rigPreset: 'arthur',
     swayScale: 0.55,
     speakingBodyScale: 0.55,
-    speakingArmScale: 0.5,
+    speakingArmScale: 0.45,
     headTiltScale: 0.58,
     gestureEnergyScale: 0.72,
     shoulderClearance: 0.2,
@@ -329,6 +337,7 @@ export function resolveAvatarMotionProfile(
 
   return {
     id: avatarId || 'custom',
+    rigPreset: 'standard',
     swayScale: 0.82,
     speakingBodyScale: 0.8,
     speakingArmScale: 0.75,
@@ -357,7 +366,8 @@ export function composeUpperArmQuaternion(
   const across = params.across ?? 0;
   const forward = params.forward ?? 0;
 
-  const qTwist = new Quaternion().setFromAxisAngle(AXIS_X, sideSign * twist);
+  // Reflexão no plano YZ mantém rotações em AXIS_X invariantes e inverte apenas Y e Z
+  const qTwist = new Quaternion().setFromAxisAngle(AXIS_X, twist);
   const qDown = new Quaternion().setFromAxisAngle(AXIS_Z, sideSign * down);
   const qAcross = new Quaternion().setFromAxisAngle(AXIS_Y, sideSign * across);
   const qForward = new Quaternion().setFromAxisAngle(AXIS_X, -forward);
@@ -388,10 +398,8 @@ export function composeForearmQuaternion(
     AXIS_Y,
     sideSign * clampedBend,
   );
-  const qPronate = new Quaternion().setFromAxisAngle(
-    AXIS_X,
-    sideSign * pronate,
-  );
+  // Pronação/supinação em AXIS_X não inverte sinal no espelhamento YZ
+  const qPronate = new Quaternion().setFromAxisAngle(AXIS_X, pronate);
 
   return target.copy(qBend).multiply(qPronate);
 }
@@ -410,7 +418,7 @@ export function composeHandQuaternion(
   const roll = params.roll ?? 0;
 
   return target.setFromEuler(
-    new Euler(sideSign * roll, sideSign * yaw, sideSign * pitch, 'XYZ'),
+    new Euler(roll, sideSign * yaw, sideSign * pitch, 'XYZ'),
   );
 }
 
@@ -863,33 +871,31 @@ export class VrmMotionController {
           this.profile.speakingArmScale *
           voiceGate *
           phraseActivity *
-          (0.26 + ve * 0.18);
+          (0.24 + ve * 0.14);
 
         const rightWeight = clamp(
           maxArmWeight * (0.28 + rightLead * 0.72),
           0,
-          0.46,
+          0.38,
         );
         const leftWeight = clamp(
           maxArmWeight * (0.28 + leftLead * 0.72),
           0,
-          0.46,
+          0.38,
         );
 
         const pulseR = Math.sin(st * 1.65) * (0.045 + ve * 0.065);
         const pulseL = Math.sin(st * 1.52 + 1.3) * (0.045 + ve * 0.065);
-        const clearance = this.profile.shoulderClearance;
-        const bendComp = this.profile.forearmBendComp;
 
         if (rightWeight > 0.02) {
           setTargetQuat(
             targetPoses,
             'rightUpperArm',
             composeUpperArmQuaternion('right', {
-              down: 1.0 - rightLead * 0.08 - clearance * 0.25,
-              forward: 0.24 + ve * 0.08 + pulseR * 0.35,
-              across: 0.06 - clearance * 0.45 + pulseR * 0.25,
-              twist: -0.14,
+              down: 1.1 - rightLead * 0.06,
+              forward: 0.22 + ve * 0.06 + pulseR * 0.25,
+              across: 0.18 + pulseR * 0.15,
+              twist: 0.02,
             }),
             rightWeight,
           );
@@ -897,8 +903,8 @@ export class VrmMotionController {
             targetPoses,
             'rightLowerArm',
             composeForearmQuaternion('right', {
-              bend: 0.96 + pulseR * 0.9 + ve * 0.14 + bendComp,
-              pronate: 0.32 + pulseR * 0.4,
+              bend: 1.16 + pulseR * 0.65 + ve * 0.12,
+              pronate: -0.82 + pulseR * 0.25,
             }),
             rightWeight,
           );
@@ -906,9 +912,9 @@ export class VrmMotionController {
             targetPoses,
             'rightHand',
             composeHandQuaternion('right', {
-              pitch: 0.06 + pulseR * 0.4,
-              yaw: 0.05 * pulseR,
-              roll: 0.08,
+              pitch: 0.04 + pulseR * 0.25,
+              yaw: 0.04 * pulseR,
+              roll: -0.04,
             }),
             rightWeight,
           );
@@ -919,10 +925,10 @@ export class VrmMotionController {
             targetPoses,
             'leftUpperArm',
             composeUpperArmQuaternion('left', {
-              down: 1.0 - leftLead * 0.08 - clearance * 0.25,
-              forward: 0.24 + ve * 0.08 + pulseL * 0.35,
-              across: 0.06 - clearance * 0.45 + pulseL * 0.25,
-              twist: -0.14,
+              down: 1.1 - leftLead * 0.06,
+              forward: 0.22 + ve * 0.06 + pulseL * 0.25,
+              across: 0.18 + pulseL * 0.15,
+              twist: 0.02,
             }),
             leftWeight,
           );
@@ -930,8 +936,8 @@ export class VrmMotionController {
             targetPoses,
             'leftLowerArm',
             composeForearmQuaternion('left', {
-              bend: 0.96 + pulseL * 0.9 + ve * 0.14 + bendComp,
-              pronate: 0.32 + pulseL * 0.4,
+              bend: 1.16 + pulseL * 0.65 + ve * 0.12,
+              pronate: -0.82 + pulseL * 0.25,
             }),
             leftWeight,
           );
@@ -939,9 +945,9 @@ export class VrmMotionController {
             targetPoses,
             'leftHand',
             composeHandQuaternion('left', {
-              pitch: 0.06 + pulseL * 0.4,
-              yaw: 0.05 * pulseL,
-              roll: 0.08,
+              pitch: 0.04 + pulseL * 0.25,
+              yaw: 0.04 * pulseL,
+              roll: -0.04,
             }),
             leftWeight,
           );
@@ -1135,8 +1141,7 @@ export class VrmMotionController {
     const energy = this.profile.gestureEnergyScale;
     const scale = rawScale * energy;
     const headScale = scale * this.profile.headTiltScale;
-    const clearance = this.profile.shoulderClearance;
-    const bendComp = this.profile.forearmBendComp;
+    const rig = this.profile.rigPreset;
 
     switch (gesture) {
       case 'wave': {
@@ -1145,39 +1150,75 @@ export class VrmMotionController {
         const wavePhase = t * Math.PI * 2 * 2.8;
         const waveOsc = Math.sin(wavePhase);
 
-        // Mão direita sobe naturalmente ao lado do rosto/ombro com palma para frente
+        const waveCfg: Record<
+          AvatarRigPreset,
+          {
+            upper: UpperArmPoseParams;
+            lower: ForearmPoseParams;
+            hand: HandPoseParams;
+          }
+        > = {
+          standard: {
+            upper: { down: 0.3, forward: 0.72, across: 0.24, twist: -0.42 },
+            lower: {
+              bend: 1.78 + waveOsc * 0.16,
+              pronate: 0.3 + waveOsc * 0.12,
+            },
+            hand: { pitch: 0.06, yaw: waveOsc * 0.2, roll: 0.04 },
+          },
+          'seed-san': {
+            upper: { down: 0.08, forward: 0.57, across: 0.52, twist: -0.68 },
+            lower: {
+              bend: 1.7 + waveOsc * 0.15,
+              pronate: 0.3 + waveOsc * 0.12,
+            },
+            hand: { pitch: 0.06, yaw: waveOsc * 0.18, roll: 0.04 },
+          },
+          sakurada: {
+            upper: { down: 0.38, forward: 0.66, across: 0.24, twist: -0.55 },
+            lower: {
+              bend: 1.8 + waveOsc * 0.15,
+              pronate: 0.38 + waveOsc * 0.12,
+            },
+            hand: { pitch: 0.05, yaw: waveOsc * 0.18, roll: 0.03 },
+          },
+          arthur: {
+            upper: { down: 0.42, forward: 0.5, across: 0.38, twist: -0.82 },
+            lower: {
+              bend: 1.9 + waveOsc * 0.12,
+              pronate: 0.44 + waveOsc * 0.1,
+            },
+            hand: { pitch: 0.02, yaw: waveOsc * 0.14, roll: 0.02 },
+          },
+        };
+        const cfg = waveCfg[rig];
+
         setTargetQuat(
           targetPoses,
           'rightUpperArm',
-          composeUpperArmQuaternion('right', {
-            down: -0.15 + clearance * 0.35,
-            forward: 0.45,
-            across: 0.14 - clearance * 0.25,
-            twist: -0.45,
-          }),
+          composeUpperArmQuaternion('right', cfg.upper),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightLowerArm',
-          composeForearmQuaternion('right', {
-            bend: 1.45 + waveOsc * 0.18 + bendComp * 0.5,
-            pronate: -0.2 + waveOsc * 0.14,
-          }),
+          composeForearmQuaternion('right', cfg.lower),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightHand',
-          composeHandQuaternion('right', {
-            pitch: 0.08,
-            yaw: waveOsc * 0.22,
-            roll: 0.06,
-          }),
+          composeHandQuaternion('right', cfg.hand),
           blendWeight,
         );
 
-        addOffset(offsets, 'head', -0.025 * env * headScale, 0, 0.065 * env * headScale);
+        addOffset(
+          offsets,
+          'head',
+          -0.025 * env * headScale,
+          0,
+          0.065 * env * headScale,
+        );
         addOffset(offsets, 'spine', 0, 0, 0.02 * env * scale);
         return null;
       }
@@ -1214,60 +1255,98 @@ export class VrmMotionController {
 
       case 'cheer': {
         const env = smoothEnvelope(t, 0.22, 0.76);
-        const blendWeight = clamp(env * Math.min(rawScale, 1) * (0.78 + 0.22 * energy), 0, 1);
+        const blendWeight = clamp(
+          env * Math.min(rawScale, 1) * (0.78 + 0.22 * energy),
+          0,
+          1,
+        );
         const bounce = Math.abs(Math.sin(t * Math.PI * 3.5));
 
-        // Braços erguidos comemorando de forma natural (zero dobra lateral Z no cotovelo)
+        const cheerCfg: Record<
+          AvatarRigPreset,
+          {
+            upper: UpperArmPoseParams;
+            lower: ForearmPoseParams;
+            hand: HandPoseParams;
+          }
+        > = {
+          standard: {
+            upper: {
+              down: -0.32 + bounce * 0.1,
+              forward: 0.42,
+              across: 0.2,
+              twist: -0.5,
+            },
+            lower: { bend: 1.15 + bounce * 0.18, pronate: 0.25 },
+            hand: { pitch: 0.1, yaw: 0.06, roll: 0.0 },
+          },
+          sakurada: {
+            upper: {
+              down: -0.32 + bounce * 0.1,
+              forward: 0.42,
+              across: 0.2,
+              twist: -0.5,
+            },
+            lower: { bend: 1.15 + bounce * 0.18, pronate: 0.25 },
+            hand: { pitch: 0.1, yaw: 0.06, roll: 0.0 },
+          },
+          'seed-san': {
+            upper: {
+              down: -0.2 + bounce * 0.08,
+              forward: 0.56,
+              across: 0.34,
+              twist: -0.52,
+            },
+            lower: { bend: 1.25 + bounce * 0.16, pronate: 0.25 },
+            hand: { pitch: 0.1, yaw: 0.06, roll: 0.0 },
+          },
+          arthur: {
+            upper: {
+              down: 0.52 + bounce * 0.08,
+              forward: 0.5,
+              across: 0.24,
+              twist: -0.55,
+            },
+            lower: { bend: 1.56 + bounce * 0.16, pronate: 0.28 },
+            hand: { pitch: 0.06, yaw: 0.04, roll: 0.0 },
+          },
+        };
+        const cfg = cheerCfg[rig];
+
         setTargetQuat(
           targetPoses,
           'rightUpperArm',
-          composeUpperArmQuaternion('right', {
-            down: -0.58 + bounce * 0.12 + clearance * 0.3,
-            forward: 0.42,
-            across: 0.12 - clearance * 0.2,
-            twist: -0.35,
-          }),
+          composeUpperArmQuaternion('right', cfg.upper),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'leftUpperArm',
-          composeUpperArmQuaternion('left', {
-            down: -0.58 + bounce * 0.12 + clearance * 0.3,
-            forward: 0.42,
-            across: 0.12 - clearance * 0.2,
-            twist: -0.35,
-          }),
+          composeUpperArmQuaternion('left', cfg.upper),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightLowerArm',
-          composeForearmQuaternion('right', {
-            bend: 0.95 + bounce * 0.22 + bendComp * 0.5,
-            pronate: -0.25,
-          }),
+          composeForearmQuaternion('right', cfg.lower),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'leftLowerArm',
-          composeForearmQuaternion('left', {
-            bend: 0.95 + bounce * 0.22 + bendComp * 0.5,
-            pronate: -0.25,
-          }),
+          composeForearmQuaternion('left', cfg.lower),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightHand',
-          composeHandQuaternion('right', { pitch: 0.12, yaw: 0.06 }),
+          composeHandQuaternion('right', cfg.hand),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'leftHand',
-          composeHandQuaternion('left', { pitch: 0.12, yaw: 0.06 }),
+          composeHandQuaternion('left', cfg.hand),
           blendWeight,
         );
 
@@ -1287,43 +1366,62 @@ export class VrmMotionController {
         const blendWeight = clamp(env * Math.min(rawScale, 1), 0, 1);
         const osc = Math.sin(t * Math.PI * 2 * 3.0);
 
+        const scratchCfg: Record<
+          AvatarRigPreset,
+          {
+            upper: UpperArmPoseParams;
+            lower: ForearmPoseParams;
+            hand: HandPoseParams;
+          }
+        > = {
+          standard: {
+            upper: { down: -0.3, forward: 0.42, across: 0.58, twist: -1.02 },
+            lower: { bend: 1.98 + osc * 0.08, pronate: -1.32 },
+            hand: { pitch: 0.18 + osc * 0.12, yaw: osc * 0.1, roll: -0.15 },
+          },
+          'seed-san': {
+            upper: { down: -0.4, forward: 0.72, across: 0.92, twist: -0.62 },
+            lower: { bend: 1.9 + osc * 0.08, pronate: -1.38 },
+            hand: { pitch: 0.16 + osc * 0.1, yaw: osc * 0.08, roll: -0.14 },
+          },
+          sakurada: {
+            upper: { down: -0.4, forward: 0.24, across: 0.48, twist: -1.16 },
+            lower: { bend: 2.08 + osc * 0.08, pronate: -1.4 },
+            hand: { pitch: 0.16 + osc * 0.1, yaw: osc * 0.08, roll: -0.14 },
+          },
+          arthur: {
+            upper: { down: 0.14, forward: 0.88, across: 0.92, twist: -0.62 },
+            lower: { bend: 2.16 + osc * 0.07, pronate: -0.96 },
+            hand: { pitch: 0.14 + osc * 0.08, yaw: osc * 0.06, roll: -0.1 },
+          },
+        };
+        const cfg = scratchCfg[rig];
+
         setTargetQuat(
           targetPoses,
           'rightUpperArm',
-          composeUpperArmQuaternion('right', {
-            down: -0.45 + clearance * 0.35,
-            forward: 0.52,
-            across: 0.22 - clearance * 0.3,
-            twist: -0.55,
-          }),
+          composeUpperArmQuaternion('right', cfg.upper),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightLowerArm',
-          composeForearmQuaternion('right', {
-            bend: 1.92 + osc * 0.1 + bendComp,
-            pronate: 0.22,
-          }),
+          composeForearmQuaternion('right', cfg.lower),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightHand',
-          composeHandQuaternion('right', {
-            pitch: 0.18 + osc * 0.14,
-            yaw: osc * 0.16,
-            roll: -0.1,
-          }),
+          composeHandQuaternion('right', cfg.hand),
           blendWeight,
         );
 
         addOffset(
           offsets,
           'head',
-          0.065 * env * headScale,
-          -0.08 * env * headScale,
-          -0.11 * env * headScale,
+          0.06 * env * headScale,
+          -0.07 * env * headScale,
+          -0.1 * env * headScale,
         );
         addOffset(
           offsets,
@@ -1380,59 +1478,74 @@ export class VrmMotionController {
         const env = smoothEnvelope(t, 0.22, 0.76);
         const blendWeight = clamp(env * Math.min(rawScale, 1), 0, 1);
 
-        addOffset(offsets, 'leftShoulder', 0, 0, 0.18 * env * scale);
-        addOffset(offsets, 'rightShoulder', 0, 0, -0.18 * env * scale);
+        addOffset(offsets, 'leftShoulder', 0, 0, 0.26 * env * scale);
+        addOffset(offsets, 'rightShoulder', 0, 0, -0.26 * env * scale);
+
+        const shrugCfg: Record<
+          AvatarRigPreset,
+          {
+            upper: UpperArmPoseParams;
+            lower: ForearmPoseParams;
+            hand: HandPoseParams;
+          }
+        > = {
+          standard: {
+            upper: { down: 1.14, forward: 0.06, across: -0.26, twist: -0.1 },
+            lower: { bend: 1.62, pronate: -1.55 },
+            hand: { pitch: -0.18, yaw: 0.14, roll: -0.12 },
+          },
+          'seed-san': {
+            upper: { down: 1.14, forward: 0.26, across: -0.24, twist: -0.1 },
+            lower: { bend: 1.62, pronate: -1.55 },
+            hand: { pitch: -0.16, yaw: 0.12, roll: -0.1 },
+          },
+          sakurada: {
+            upper: { down: 1.15, forward: -0.06, across: -0.26, twist: -0.1 },
+            lower: { bend: 1.72, pronate: -1.55 },
+            hand: { pitch: -0.16, yaw: 0.12, roll: -0.1 },
+          },
+          arthur: {
+            upper: { down: 1.22, forward: 0.0, across: -0.32, twist: -0.1 },
+            lower: { bend: 1.82, pronate: -1.55 },
+            hand: { pitch: -0.14, yaw: 0.1, roll: -0.1 },
+          },
+        };
+        const cfg = shrugCfg[rig];
 
         setTargetQuat(
           targetPoses,
           'rightUpperArm',
-          composeUpperArmQuaternion('right', {
-            down: 0.96 - clearance * 0.35,
-            forward: 0.18,
-            across: -0.08 - clearance * 0.25,
-            twist: -0.22,
-          }),
+          composeUpperArmQuaternion('right', cfg.upper),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'leftUpperArm',
-          composeUpperArmQuaternion('left', {
-            down: 0.96 - clearance * 0.35,
-            forward: 0.18,
-            across: -0.08 - clearance * 0.25,
-            twist: -0.22,
-          }),
+          composeUpperArmQuaternion('left', cfg.upper),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightLowerArm',
-          composeForearmQuaternion('right', {
-            bend: 1.15 + bendComp * 0.5,
-            pronate: -0.78, // Supinação: palmas viradas para cima
-          }),
+          composeForearmQuaternion('right', cfg.lower),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'leftLowerArm',
-          composeForearmQuaternion('left', {
-            bend: 1.15 + bendComp * 0.5,
-            pronate: -0.78,
-          }),
+          composeForearmQuaternion('left', cfg.lower),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightHand',
-          composeHandQuaternion('right', { pitch: -0.14, yaw: 0.12 }),
+          composeHandQuaternion('right', cfg.hand),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'leftHand',
-          composeHandQuaternion('left', { pitch: -0.14, yaw: 0.12 }),
+          composeHandQuaternion('left', cfg.hand),
           blendWeight,
         );
         addOffset(
@@ -1449,59 +1562,92 @@ export class VrmMotionController {
         const env = smoothEnvelope(t, 0.26, 0.72);
         const blendWeight = clamp(env * Math.min(rawScale, 1), 0, 1);
 
-        if (this.profile.hasUpperChest) {
-          addOffset(offsets, 'chest', -0.11 * env * scale, 0, 0);
-          addOffset(offsets, 'upperChest', -0.06 * env * scale, 0, 0);
+        if (rig === 'arthur') {
+          addOffset(offsets, 'chest', -0.1 * env * scale, 0, 0);
+          addOffset(offsets, 'head', -0.07 * env * headScale, 0, 0);
+          addOffset(offsets, 'leftShoulder', 0, 0.06 * env * scale, 0);
+          addOffset(offsets, 'rightShoulder', 0, -0.06 * env * scale, 0);
         } else {
-          addOffset(offsets, 'chest', -0.16 * env * scale, 0, 0);
+          if (this.profile.hasUpperChest) {
+            addOffset(offsets, 'chest', -0.11 * env * scale, 0, 0);
+            addOffset(offsets, 'upperChest', -0.06 * env * scale, 0, 0);
+          } else {
+            addOffset(offsets, 'chest', -0.16 * env * scale, 0, 0);
+          }
+          addOffset(
+            offsets,
+            'head',
+            -0.09 * env * headScale,
+            0,
+            0.03 * env * headScale,
+          );
         }
-        addOffset(
-          offsets,
-          'head',
-          -0.09 * env * headScale,
-          0,
-          0.03 * env * headScale,
-        );
 
-        // Braços abertos em V suave acima dos ombros, cotovelos levemente flexionados em Y
+        const stretchCfg: Record<
+          AvatarRigPreset,
+          {
+            upper: UpperArmPoseParams;
+            lower: ForearmPoseParams;
+            hand: HandPoseParams;
+          }
+        > = {
+          standard: {
+            upper: { down: -0.65, forward: 0.32, across: 0.15, twist: -0.35 },
+            lower: { bend: 0.35, pronate: 0.15 },
+            hand: { pitch: 0.05, yaw: 0.0, roll: 0.0 },
+          },
+          sakurada: {
+            upper: { down: -0.65, forward: 0.32, across: 0.15, twist: -0.35 },
+            lower: { bend: 0.35, pronate: 0.15 },
+            hand: { pitch: 0.05, yaw: 0.0, roll: 0.0 },
+          },
+          'seed-san': {
+            upper: { down: -0.32, forward: 0.42, across: 0.65, twist: -0.55 },
+            lower: { bend: 0.65, pronate: 0.2 },
+            hand: { pitch: 0.05, yaw: 0.0, roll: 0.0 },
+          },
+          arthur: {
+            upper: { down: 0.48, forward: 0.4, across: 0.3, twist: -0.35 },
+            lower: { bend: 0.95, pronate: -0.35 },
+            hand: { pitch: 0.04, yaw: 0.0, roll: 0.0 },
+          },
+        };
+        const cfg = stretchCfg[rig];
+
         setTargetQuat(
           targetPoses,
           'rightUpperArm',
-          composeUpperArmQuaternion('right', {
-            down: -0.82 + clearance * 0.25,
-            forward: 0.22,
-            across: -0.12 - clearance * 0.2,
-            twist: -0.25,
-          }),
+          composeUpperArmQuaternion('right', cfg.upper),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'leftUpperArm',
-          composeUpperArmQuaternion('left', {
-            down: -0.82 + clearance * 0.25,
-            forward: 0.22,
-            across: -0.12 - clearance * 0.2,
-            twist: -0.25,
-          }),
+          composeUpperArmQuaternion('left', cfg.upper),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightLowerArm',
-          composeForearmQuaternion('right', {
-            bend: 0.32,
-            pronate: -0.2,
-          }),
+          composeForearmQuaternion('right', cfg.lower),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'leftLowerArm',
-          composeForearmQuaternion('left', {
-            bend: 0.32,
-            pronate: -0.2,
-          }),
+          composeForearmQuaternion('left', cfg.lower),
+          blendWeight,
+        );
+        setTargetQuat(
+          targetPoses,
+          'rightHand',
+          composeHandQuaternion('right', cfg.hand),
+          blendWeight,
+        );
+        setTargetQuat(
+          targetPoses,
+          'leftHand',
+          composeHandQuaternion('left', cfg.hand),
           blendWeight,
         );
         return null;
@@ -1511,34 +1657,53 @@ export class VrmMotionController {
         const env = smoothEnvelope(t, 0.24, 0.76);
         const blendWeight = clamp(env * Math.min(rawScale, 1), 0, 1);
 
+        const thinkCfg: Record<
+          AvatarRigPreset,
+          {
+            upper: UpperArmPoseParams;
+            lower: ForearmPoseParams;
+            hand: HandPoseParams;
+          }
+        > = {
+          standard: {
+            upper: { down: 1.05, forward: 0.25, across: 0.94, twist: -0.44 },
+            lower: { bend: 2.2, pronate: 0.04 },
+            hand: { pitch: 0.06, yaw: 0.06, roll: 0.02 },
+          },
+          'seed-san': {
+            upper: { down: 1.48, forward: 0.85, across: 0.71, twist: 0.14 },
+            lower: { bend: 2.2, pronate: 0.12 },
+            hand: { pitch: 0.06, yaw: 0.06, roll: 0.02 },
+          },
+          sakurada: {
+            upper: { down: 1.05, forward: 0.25, across: 1.05, twist: -0.44 },
+            lower: { bend: 2.2, pronate: 0.12 },
+            hand: { pitch: 0.06, yaw: 0.06, roll: 0.02 },
+          },
+          arthur: {
+            upper: { down: 1.24, forward: 1.14, across: 1.08, twist: -0.28 },
+            lower: { bend: 2.24, pronate: -0.25 },
+            hand: { pitch: 0.14, yaw: 0.1, roll: 0.05 },
+          },
+        };
+        const cfg = thinkCfg[rig];
+
         setTargetQuat(
           targetPoses,
           'rightUpperArm',
-          composeUpperArmQuaternion('right', {
-            down: 0.58 - clearance * 0.2,
-            forward: 0.68,
-            across: 0.34 - clearance * 0.45,
-            twist: -0.32,
-          }),
+          composeUpperArmQuaternion('right', cfg.upper),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightLowerArm',
-          composeForearmQuaternion('right', {
-            bend: 1.88 + bendComp,
-            pronate: 0.18,
-          }),
+          composeForearmQuaternion('right', cfg.lower),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightHand',
-          composeHandQuaternion('right', {
-            pitch: 0.14,
-            yaw: 0.1,
-            roll: -0.06,
-          }),
+          composeHandQuaternion('right', cfg.hand),
           blendWeight,
         );
         addOffset(
@@ -1562,35 +1727,53 @@ export class VrmMotionController {
         const env = smoothEnvelope(t, 0.24, 0.74);
         const blendWeight = clamp(env * Math.min(rawScale, 1), 0, 1);
 
-        // Braço direito aberto lateralmente e levemente recuado, mão apoiada junto à cintura
+        const hipCfg: Record<
+          AvatarRigPreset,
+          {
+            upper: UpperArmPoseParams;
+            lower: ForearmPoseParams;
+            hand: HandPoseParams;
+          }
+        > = {
+          standard: {
+            upper: { down: 0.85, forward: -0.17, across: 0.05, twist: 1.23 },
+            lower: { bend: 1.5, pronate: -0.96 },
+            hand: { pitch: -0.28, yaw: -0.14, roll: 0.1 },
+          },
+          'seed-san': {
+            upper: { down: 1.05, forward: 0.0, across: -0.05, twist: 1.42 },
+            lower: { bend: 1.5, pronate: -0.48 },
+            hand: { pitch: -0.24, yaw: -0.12, roll: 0.08 },
+          },
+          sakurada: {
+            upper: { down: 0.75, forward: 0.08, across: -0.25, twist: 1.58 },
+            lower: { bend: 1.5, pronate: -1.04 },
+            hand: { pitch: -0.26, yaw: -0.12, roll: 0.08 },
+          },
+          arthur: {
+            upper: { down: 0.95, forward: -0.17, across: -0.05, twist: 1.23 },
+            lower: { bend: 1.5, pronate: -0.64 },
+            hand: { pitch: -0.22, yaw: -0.1, roll: 0.08 },
+          },
+        };
+        const cfg = hipCfg[rig];
+
         setTargetQuat(
           targetPoses,
           'rightUpperArm',
-          composeUpperArmQuaternion('right', {
-            down: 0.78 - clearance * 0.35,
-            forward: -0.14,
-            across: -0.22 - clearance * 0.25,
-            twist: 0.55,
-          }),
+          composeUpperArmQuaternion('right', cfg.upper),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightLowerArm',
-          composeForearmQuaternion('right', {
-            bend: 1.48 + bendComp * 0.6,
-            pronate: 0.45,
-          }),
+          composeForearmQuaternion('right', cfg.lower),
           blendWeight,
         );
         setTargetQuat(
           targetPoses,
           'rightHand',
-          composeHandQuaternion('right', {
-            pitch: -0.22,
-            yaw: -0.1,
-            roll: 0.12,
-          }),
+          composeHandQuaternion('right', cfg.hand),
           blendWeight,
         );
         addOffset(

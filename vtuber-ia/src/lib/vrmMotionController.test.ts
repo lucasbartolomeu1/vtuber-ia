@@ -19,6 +19,7 @@ import {
   VRM_MOTION_BONE_NAMES,
   VrmMotionController,
   composeForearmQuaternion,
+  composeHandQuaternion,
   composeUpperArmQuaternion,
   convertVrm1QuaternionForVersion,
   inferAvatarIdFromUrl,
@@ -480,22 +481,52 @@ describe('VrmMotionController', () => {
     expect(Math.abs(eulerR.z)).toBeLessThan(1e-5);
 
     expect(eulerL.y).toBeCloseTo(-1.4, 5);
-    expect(eulerL.x).toBeCloseTo(0.6, 5);
+    expect(eulerL.x).toBeCloseTo(-0.6, 5);
     expect(Math.abs(eulerL.z)).toBeLessThan(1e-5);
 
     // Negative bend is clamped to 0 (no hyperextension)
     const clamped = composeForearmQuaternion('right', { bend: -0.5, pronate: 0 });
     expect(clamped.angleTo(new Quaternion())).toBeLessThan(1e-5);
 
-    // Upper arm helper returns valid unit quaternion
-    const upper = composeUpperArmQuaternion('right', {
-      down: 1.1,
-      forward: 0.3,
-      across: 0.1,
-      twist: -0.2,
+    // Exact YZ-plane mirror symmetry: qL === (+qR.x, -qR.y, -qR.z, +qR.w)
+    const upperR = composeUpperArmQuaternion('right', {
+      down: 0.85,
+      forward: 0.42,
+      across: 0.34,
+      twist: -0.62,
     });
-    expectFiniteQuat(upper);
-    expect(upper.length()).toBeCloseTo(1, 5);
+    const upperL = composeUpperArmQuaternion('left', {
+      down: 0.85,
+      forward: 0.42,
+      across: 0.34,
+      twist: -0.62,
+    });
+    expectFiniteQuat(upperR);
+    expect(upperR.length()).toBeCloseTo(1, 5);
+    expect(upperL.x).toBeCloseTo(upperR.x, 5);
+    expect(upperL.y).toBeCloseTo(-upperR.y, 5);
+    expect(upperL.z).toBeCloseTo(-upperR.z, 5);
+    expect(upperL.w).toBeCloseTo(upperR.w, 5);
+
+    expect(leftElbow.x).toBeCloseTo(rightElbow.x, 5);
+    expect(leftElbow.y).toBeCloseTo(-rightElbow.y, 5);
+    expect(leftElbow.z).toBeCloseTo(-rightElbow.z, 5);
+    expect(leftElbow.w).toBeCloseTo(rightElbow.w, 5);
+
+    const handR = composeHandQuaternion('right', {
+      pitch: -0.18,
+      yaw: 0.14,
+      roll: -0.12,
+    });
+    const handL = composeHandQuaternion('left', {
+      pitch: -0.18,
+      yaw: 0.14,
+      roll: -0.12,
+    });
+    expect(handL.x).toBeCloseTo(handR.x, 5);
+    expect(handL.y).toBeCloseTo(-handR.y, 5);
+    expect(handL.z).toBeCloseTo(-handR.z, 5);
+    expect(handL.w).toBeCloseTo(handR.w, 5);
   });
 
   it('transitions smoothly without snaps when interrupting gestures or switching between speaking and gesture', () => {
