@@ -111,6 +111,7 @@ interface ChatPanelProps {
   switchNoticeDurationMs?: number;
   onSend: (text: string) => void;
   onToggleSettings: () => void;
+  avatarId?: string;
   avatarUrl?: string;
   onAvatarLoadError?: (message: string) => void;
   mouthLevel?: number;
@@ -182,6 +183,7 @@ export function ChatPanel({
   switchNoticeDurationMs = 8000,
   onSend,
   onToggleSettings,
+  avatarId,
   avatarUrl,
   onAvatarLoadError,
   mouthLevel = 0,
@@ -355,6 +357,7 @@ export function ChatPanel({
           <span className="settings-button-label">Configurações</span>
         </button>
         <AvatarBackground
+          avatarId={avatarId}
           avatarUrl={avatarUrl}
           onAvatarLoadError={onAvatarLoadError}
           mouthLevel={mouthLevel}
@@ -705,6 +708,7 @@ export function ChatPanel({
             )}
 
             <AvatarBackground
+              avatarId={avatarId}
               avatarUrl={avatarUrl}
               onAvatarLoadError={onAvatarLoadError}
               mouthLevel={mouthLevel}

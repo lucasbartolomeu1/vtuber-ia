@@ -1508,6 +1508,7 @@ function ControlPanelApp() {
         arbitratorQueueCount={arbitrator.queuedCount}
         onClearChat={handleClearChat}
         onSend={handleSend}
+        avatarId={avatarLibrary.activeAvatarId}
         avatarUrl={avatarLibrary.activeAvatarUrl}
         onAvatarLoadError={avatarLibrary.handleAvatarLoadError}
         mouthLevelRef={mouthLevelRef}

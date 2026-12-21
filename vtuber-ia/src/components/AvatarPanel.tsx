@@ -40,7 +40,10 @@ import {
   normalizeFixedEmotion,
   type FixedEmotion,
 } from '../lib/emotionParser';
-import { VrmMotionController } from '../lib/vrmMotionController';
+import {
+  VrmMotionController,
+  inferAvatarIdFromUrl,
+} from '../lib/vrmMotionController';
 import {
   VISEME_NAMES,
   createZeroVisemes,
@@ -77,6 +80,7 @@ import {
 } from '../lib/emotionEffectRendering';
 
 interface AvatarBackgroundProps {
+  avatarId?: string;
   avatarUrl?: string;
   mouthLevel?: number;
   mouthLevelRef?: { readonly current: number };
@@ -530,6 +534,7 @@ function inferEmotionFromReaction(
 }
 
 export function AvatarBackground({
+  avatarId,
   avatarUrl = VRM_FILE_URL,
   mouthLevel = 0,
   mouthLevelRef,
@@ -617,6 +622,10 @@ export function AvatarBackground({
     height: number;
   } | null>(null);
   const resolvedAvatarUrl = avatarUrl || VRM_FILE_URL;
+  const avatarIdRef = useRef(avatarId);
+  useEffect(() => {
+    avatarIdRef.current = avatarId;
+  }, [avatarId]);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [loadedAvatarUrl, setLoadedAvatarUrl] = useState<string | null>(null);
   const [loadErrorState, setLoadErrorState] = useState<{
@@ -1105,9 +1114,12 @@ export function AvatarBackground({
         loadedVrm = vrm;
         vrmRef.current = vrm;
         const vrmMetaVersion = vrm.meta?.metaVersion === '0' ? '0' : '1';
+        const resolvedAvatarId =
+          avatarIdRef.current || inferAvatarIdFromUrl(resolvedAvatarUrl);
         motionControllerRef.current = new VrmMotionController(
           vrm.humanoid,
           vrmMetaVersion,
+          resolvedAvatarId,
         );
         // Prevent replaying an old gesture from before the avatar switch
         lastMotionReactionIdRef.current = motionReactionRef.current?.id ?? null;
@@ -1202,6 +1214,12 @@ export function AvatarBackground({
             } else if (mode === 'thinking') {
               desiredLookAtPos.x += 0.45;
               desiredLookAtPos.y += 0.38;
+            }
+            const lookOffset = motionControllerRef.current?.getLookAtOffset();
+            if (lookOffset) {
+              desiredLookAtPos.x += lookOffset.x;
+              desiredLookAtPos.y += lookOffset.y;
+              desiredLookAtPos.z += lookOffset.z;
             }
             const lookAlpha = 1 - Math.exp(-Math.min(delta, 0.1) / 0.22);
             lookAtTarget.position.lerp(desiredLookAtPos, lookAlpha);

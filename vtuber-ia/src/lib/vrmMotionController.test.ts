@@ -18,7 +18,11 @@ import {
 import {
   VRM_MOTION_BONE_NAMES,
   VrmMotionController,
+  composeForearmQuaternion,
+  composeUpperArmQuaternion,
   convertVrm1QuaternionForVersion,
+  inferAvatarIdFromUrl,
+  resolveAvatarMotionProfile,
   type MotionBoneNode,
   type VrmMotionBoneName,
   type VrmMotionHumanoidLike,
@@ -426,14 +430,14 @@ describe('VrmMotionController', () => {
     );
   });
 
-  it('drives expressive VTuber body sway and hand gesturing while speaking and triggers spontaneous idle presets when idle', () => {
+  it('drives natural conversational body sway and hand gesturing while speaking and triggers spontaneous idle presets when idle', () => {
     const { humanoid, nodes, initialQuats } = createMockHumanoid();
-    const controller = new VrmMotionController(humanoid);
+    const controller = new VrmMotionController(humanoid, '1', 'default-miko');
 
-    // Expressive speaking motion driven by mouthLevel + happy emotion
+    // Conversational speaking motion driven by mouthLevel + happy emotion
     let maxArmAngle = 0;
     let maxSpineAngle = 0;
-    for (let i = 0; i < 120; i += 1) {
+    for (let i = 0; i < 240; i += 1) {
       controller.update(1 / 60, true, DEFAULT_AVATAR_MOTION_SETTINGS, false, {
         mouthLevel: 0.75,
         emotion: 'happy',
@@ -448,12 +452,14 @@ describe('VrmMotionController', () => {
         nodes.spine!.quaternion.angleTo(initialQuats.spine!),
       );
     }
-    expect(maxArmAngle).toBeGreaterThan(0.15);
-    expect(maxSpineAngle).toBeGreaterThan(0.05);
+    expect(maxArmAngle).toBeGreaterThan(0.06);
+    expect(maxSpineAngle).toBeGreaterThan(0.015);
+    // Speaking spine sway must stay naturally contained (not exaggerated)
+    expect(maxSpineAngle).toBeLessThan(0.14);
 
-    // Spontaneous idle presets trigger automatically after ~18 seconds idle
+    // Spontaneous idle presets trigger automatically after natural idle interval (18-48s)
     let sawIdlePreset = false;
-    for (let i = 0; i < 1200; i += 1) {
+    for (let i = 0; i < 3000; i += 1) {
       controller.update(1 / 60, false, DEFAULT_AVATAR_MOTION_SETTINGS, false);
       if (controller.currentGesture !== null) {
         sawIdlePreset = true;
@@ -461,5 +467,180 @@ describe('VrmMotionController', () => {
       }
     }
     expect(sawIdlePreset).toBe(true);
+  });
+
+  it('keeps elbow flexion anatomically 1-DOF in Y plus axial pronation in X without sideways Z bend', () => {
+    const rightElbow = composeForearmQuaternion('right', { bend: 1.4, pronate: -0.6 });
+    const leftElbow = composeForearmQuaternion('left', { bend: 1.4, pronate: -0.6 });
+    const eulerR = new Euler().setFromQuaternion(rightElbow, 'YXZ');
+    const eulerL = new Euler().setFromQuaternion(leftElbow, 'YXZ');
+
+    expect(eulerR.y).toBeCloseTo(1.4, 5);
+    expect(eulerR.x).toBeCloseTo(-0.6, 5);
+    expect(Math.abs(eulerR.z)).toBeLessThan(1e-5);
+
+    expect(eulerL.y).toBeCloseTo(-1.4, 5);
+    expect(eulerL.x).toBeCloseTo(0.6, 5);
+    expect(Math.abs(eulerL.z)).toBeLessThan(1e-5);
+
+    // Negative bend is clamped to 0 (no hyperextension)
+    const clamped = composeForearmQuaternion('right', { bend: -0.5, pronate: 0 });
+    expect(clamped.angleTo(new Quaternion())).toBeLessThan(1e-5);
+
+    // Upper arm helper returns valid unit quaternion
+    const upper = composeUpperArmQuaternion('right', {
+      down: 1.1,
+      forward: 0.3,
+      across: 0.1,
+      twist: -0.2,
+    });
+    expectFiniteQuat(upper);
+    expect(upper.length()).toBeCloseTo(1, 5);
+  });
+
+  it('transitions smoothly without snaps when interrupting gestures or switching between speaking and gesture', () => {
+    const { humanoid, nodes } = createMockHumanoid();
+    const controller = new VrmMotionController(humanoid, '1', 'default-miko');
+    const settings = {
+      ...DEFAULT_AVATAR_MOTION_SETTINGS,
+      idlePresetsEnabled: false,
+    };
+
+    // Start speaking for 1 second
+    for (let i = 0; i < 60; i += 1) {
+      controller.update(1 / 60, true, settings, false, {
+        mouthLevel: 0.7,
+        emotion: 'happy',
+      });
+    }
+
+    const prevQuats = new Map<VrmMotionBoneName, Quaternion>();
+    for (const name of VRM_MOTION_BONE_NAMES) {
+      prevQuats.set(name, nodes[name]!.quaternion.clone());
+    }
+
+    // Trigger wave while speaking, then interrupt mid-gesture with hand_on_hip
+    controller.triggerGesture('wave', 1);
+    let maxStepAngle = 0;
+    for (let i = 0; i < 180; i += 1) {
+      if (i === 40) {
+        controller.triggerGesture('hand_on_hip', 1);
+      }
+      controller.update(1 / 60, true, settings, false, {
+        mouthLevel: 0.65,
+        emotion: 'neutral',
+      });
+      for (const name of VRM_MOTION_BONE_NAMES) {
+        const cur = nodes[name]!.quaternion;
+        expectFiniteQuat(cur);
+        maxStepAngle = Math.max(maxStepAngle, cur.angleTo(prevQuats.get(name)!));
+        prevQuats.get(name)!.copy(cur);
+      }
+    }
+
+    // Per-frame angular step must stay smooth (no teleporting/snapping)
+    expect(maxStepAngle).toBeLessThan(0.28);
+  });
+
+  it('calibrates motion profiles per built-in VRM avatar and compensates missing upperChest', () => {
+    expect(inferAvatarIdFromUrl('/avatar/miko.vrm')).toBe('default-miko');
+    expect(inferAvatarIdFromUrl('/avatar/vrm1-sample.vrm')).toBe('default-vrm1-sample');
+    expect(inferAvatarIdFromUrl('/avatar/seed-san.vrm')).toBe('default-seed-san');
+    expect(inferAvatarIdFromUrl('/avatar/sakurada-fumiriya.vrm')).toBe('default-sakurada-fumiriya');
+    expect(inferAvatarIdFromUrl('/avatar/arthur-rocketbox.vrm')).toBe('default-arthur-rocketbox');
+    expect(inferAvatarIdFromUrl('/custom/my-avatar.vrm')).toBeUndefined();
+
+    const mikoProfile = resolveAvatarMotionProfile('default-miko');
+    const arthurProfile = resolveAvatarMotionProfile('default-arthur-rocketbox');
+    const seedProfile = resolveAvatarMotionProfile('default-seed-san', {
+      hasUpperChest: false,
+      shoulderRatio: 1.3,
+      forearmRatio: 0.63,
+    });
+
+    expect(arthurProfile.speakingBodyScale).toBeLessThan(mikoProfile.speakingBodyScale);
+    expect(arthurProfile.shoulderClearance).toBeGreaterThan(mikoProfile.shoulderClearance);
+    expect(seedProfile.hasUpperChest).toBe(false);
+    expect(seedProfile.forearmBendComp).toBeLessThan(0);
+
+    // Arthur speaking sway is measurably more restrained than Miko
+    const mikoRig = createMockHumanoid();
+    const arthurRig = createMockHumanoid();
+    const mikoCtrl = new VrmMotionController(mikoRig.humanoid, '0', 'default-miko');
+    const arthurCtrl = new VrmMotionController(arthurRig.humanoid, '0', 'default-arthur-rocketbox');
+    const speakOnly = {
+      ...DEFAULT_AVATAR_MOTION_SETTINGS,
+      breathingEnabled: false,
+      idleSwayEnabled: false,
+      idlePresetsEnabled: false,
+    };
+
+    let mikoMaxHead = 0;
+    let arthurMaxHead = 0;
+    for (let i = 0; i < 180; i += 1) {
+      mikoCtrl.update(1 / 60, true, speakOnly, false, { mouthLevel: 0.7, emotion: 'happy' });
+      arthurCtrl.update(1 / 60, true, speakOnly, false, { mouthLevel: 0.7, emotion: 'happy' });
+      mikoMaxHead = Math.max(
+        mikoMaxHead,
+        mikoRig.nodes.head!.quaternion.angleTo(mikoRig.initialQuats.head!),
+      );
+      arthurMaxHead = Math.max(
+        arthurMaxHead,
+        arthurRig.nodes.head!.quaternion.angleTo(arthurRig.initialQuats.head!),
+      );
+    }
+    expect(arthurMaxHead).toBeLessThan(mikoMaxHead * 0.65);
+
+    // Rig without upperChest (like Seed-san) compensates breathing on chest
+    const bonesNoUpper = VRM_MOTION_BONE_NAMES.filter((b) => b !== 'upperChest');
+    const noUpperRig = createMockHumanoid(bonesNoUpper);
+    const withUpperRig = createMockHumanoid();
+    const noUpperCtrl = new VrmMotionController(noUpperRig.humanoid, '1', 'default-seed-san');
+    const withUpperCtrl = new VrmMotionController(withUpperRig.humanoid, '1', 'default-miko');
+    const breathOnly = {
+      breathingEnabled: true,
+      idleSwayEnabled: false,
+      gesturesEnabled: false,
+      thinkingPoseEnabled: false,
+      lookAtEnabled: false,
+      speakingMotionEnabled: false,
+      idlePresetsEnabled: false,
+      intensity: 1,
+    };
+    for (let i = 0; i < 60; i += 1) {
+      noUpperCtrl.update(1 / 60, false, breathOnly);
+      withUpperCtrl.update(1 / 60, false, breathOnly);
+    }
+    const chestNoUpper = noUpperRig.nodes.chest!.quaternion.angleTo(noUpperRig.initialQuats.chest!);
+    const chestWithUpper = withUpperRig.nodes.chest!.quaternion.angleTo(withUpperRig.initialQuats.chest!);
+    expect(chestNoUpper).toBeGreaterThan(chestWithUpper);
+  });
+
+  it('exposes smooth lookAtOffset during look_back and resets to zero afterward', () => {
+    const { humanoid } = createMockHumanoid();
+    const controller = new VrmMotionController(humanoid, '1', 'default-miko');
+    const settings = {
+      breathingEnabled: false,
+      idleSwayEnabled: false,
+      gesturesEnabled: true,
+      thinkingPoseEnabled: false,
+      lookAtEnabled: true,
+      speakingMotionEnabled: false,
+      idlePresetsEnabled: false,
+      intensity: 1,
+    };
+
+    controller.triggerGesture('look_back', 1);
+    let maxAbsX = 0;
+    for (let i = 0; i < 90; i += 1) {
+      controller.update(1 / 60, false, settings);
+      maxAbsX = Math.max(maxAbsX, Math.abs(controller.getLookAtOffset().x));
+    }
+    expect(maxAbsX).toBeGreaterThan(0.5);
+
+    for (let i = 0; i < 120; i += 1) {
+      controller.update(1 / 60, false, settings);
+    }
+    expect(controller.getLookAtOffset()).toEqual({ x: 0, y: 0, z: 0 });
   });
 });

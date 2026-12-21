@@ -1,4 +1,4 @@
-import { Euler, Quaternion } from 'three';
+import { Euler, Quaternion, Vector3 } from 'three';
 import {
   DEFAULT_AVATAR_MOTION_SETTINGS,
   GESTURE_DEFINITIONS,
@@ -37,8 +37,11 @@ export type VrmMotionBoneName = (typeof VRM_MOTION_BONE_NAMES)[number];
 
 export type VrmMetaVersion = '0' | '1';
 
+export type ArmSide = 'right' | 'left';
+
 export interface MotionBoneNode {
   quaternion: Quaternion;
+  getWorldPosition?: (target: Vector3) => Vector3;
 }
 
 export interface VrmMotionHumanoidLike {
@@ -47,10 +50,58 @@ export interface VrmMotionHumanoidLike {
   ): MotionBoneNode | null | undefined;
 }
 
+export interface VrmRigMetrics {
+  hasUpperChest: boolean;
+  /** Relative shoulder half-width ratio compared to anime baseline (~0.108m = 1.0) */
+  shoulderRatio: number;
+  /** Forearm-to-upper-arm length ratio (~1.0 for standard proportions, ~0.63 for Seed-san) */
+  forearmRatio: number;
+}
+
+export interface AvatarMotionProfile {
+  id: string;
+  swayScale: number;
+  speakingBodyScale: number;
+  speakingArmScale: number;
+  headTiltScale: number;
+  gestureEnergyScale: number;
+  /** Extra outward shoulder clearance (rad) to prevent chest/jacket clipping */
+  shoulderClearance: number;
+  /** Elbow flexion compensation (rad) for non-standard forearm ratios */
+  forearmBendComp: number;
+  hasUpperChest: boolean;
+  idlePresetPool: readonly PlayableGesture[];
+}
+
+export interface UpperArmPoseParams {
+  /** Rotation down from T-pose (> 0 lowers arm to side, ~1.25 = relaxed; < 0 raises above shoulder) */
+  down: number;
+  /** Forward elevation toward +Z (> 0 lifts lowered arm forward) */
+  forward?: number;
+  /** Horizontal adduction across chest (> 0 brings arm forward/across; < 0 opens backward) */
+  across?: number;
+  /** Humeral axial twist around X (> 0 internal/external roll) */
+  twist?: number;
+}
+
+export interface ForearmPoseParams {
+  /** Anatomical 1-DOF elbow flexion in Y, clamped to [0, 2.35] rad (never bends sideways in Z) */
+  bend: number;
+  /** Forearm pronation/supination around X to orient palm */
+  pronate?: number;
+}
+
+export interface HandPoseParams {
+  pitch?: number;
+  yaw?: number;
+  roll?: number;
+}
+
 interface TrackedBoneState {
   node: MotionBoneNode;
   baseQuat: Quaternion;
   lastResultQuat: Quaternion;
+  smoothedDelta: Quaternion;
   hasApplied: boolean;
 }
 
@@ -67,30 +118,300 @@ interface EulerOffset {
   z: number;
 }
 
-interface TargetPose {
-  x: number;
-  y: number;
-  z: number;
+interface TargetQuatPose {
+  quat: Quaternion;
   weight: number;
 }
 
 const MAX_DELTA_SECONDS = 0.1;
 const EXTERNAL_CHANGE_EPSILON = 1e-5;
+const IDENTITY_QUAT = new Quaternion();
+const AXIS_X = new Vector3(1, 0, 0);
+const AXIS_Y = new Vector3(0, 1, 0);
+const AXIS_Z = new Vector3(0, 0, 1);
+
+const BASELINE_SHOULDER_HALF_WIDTH = 0.108;
+
+const BUILT_IN_AVATAR_PROFILES: Readonly<
+  Record<string, Omit<AvatarMotionProfile, 'hasUpperChest'>>
+> = {
+  'default-miko': {
+    id: 'default-miko',
+    swayScale: 1.0,
+    speakingBodyScale: 1.0,
+    speakingArmScale: 0.95,
+    headTiltScale: 1.0,
+    gestureEnergyScale: 1.0,
+    shoulderClearance: 0.0,
+    forearmBendComp: 0.0,
+    idlePresetPool: IDLE_SPONTANEOUS_GESTURES,
+  },
+  'default-vrm1-sample': {
+    id: 'default-vrm1-sample',
+    swayScale: 0.78,
+    speakingBodyScale: 0.75,
+    speakingArmScale: 0.68,
+    headTiltScale: 0.85,
+    gestureEnergyScale: 0.85,
+    shoulderClearance: 0.02,
+    forearmBendComp: 0.0,
+    idlePresetPool: ['tilt', 'look_back', 'think_chin', 'shrug', 'stretch'],
+  },
+  'default-seed-san': {
+    id: 'default-seed-san',
+    swayScale: 0.88,
+    speakingBodyScale: 0.85,
+    speakingArmScale: 0.8,
+    headTiltScale: 0.9,
+    gestureEnergyScale: 0.92,
+    shoulderClearance: 0.12,
+    forearmBendComp: -0.18,
+    idlePresetPool: [
+      'tilt',
+      'look_back',
+      'shrug',
+      'think_chin',
+      'hand_on_hip',
+      'stretch',
+    ],
+  },
+  'default-sakurada-fumiriya': {
+    id: 'default-sakurada-fumiriya',
+    swayScale: 0.72,
+    speakingBodyScale: 0.72,
+    speakingArmScale: 0.68,
+    headTiltScale: 0.72,
+    gestureEnergyScale: 0.85,
+    shoulderClearance: 0.1,
+    forearmBendComp: 0.06,
+    idlePresetPool: [
+      'look_back',
+      'shrug',
+      'think_chin',
+      'hand_on_hip',
+      'stretch',
+      'tilt',
+    ],
+  },
+  'default-arthur-rocketbox': {
+    id: 'default-arthur-rocketbox',
+    swayScale: 0.55,
+    speakingBodyScale: 0.55,
+    speakingArmScale: 0.5,
+    headTiltScale: 0.58,
+    gestureEnergyScale: 0.72,
+    shoulderClearance: 0.2,
+    forearmBendComp: 0.0,
+    idlePresetPool: ['tilt', 'look_back', 'think_chin', 'shrug', 'nod'],
+  },
+};
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
-  const t = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0), 1);
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
 }
 
 /**
  * Envelope suave que sobe no início, sustenta e retorna suavemente a 0.
  */
-function smoothEnvelope(t: number, fadeInEnd: number, fadeOutStart: number): number {
+function smoothEnvelope(
+  t: number,
+  fadeInEnd: number,
+  fadeOutStart: number,
+): number {
   if (t <= 0 || t >= 1) return 0;
   const rise = smoothstep(0, fadeInEnd, t);
   const fall = 1 - smoothstep(fadeOutStart, 1, t);
   return rise * fall;
+}
+
+/**
+ * Infere o ID de avatar built-in a partir da URL do arquivo `.vrm`.
+ */
+export function inferAvatarIdFromUrl(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  const lower = url.toLowerCase();
+  if (lower.includes('miko.vrm')) return 'default-miko';
+  if (lower.includes('vrm1-sample.vrm')) return 'default-vrm1-sample';
+  if (lower.includes('seed-san.vrm')) return 'default-seed-san';
+  if (lower.includes('sakurada-fumiriya.vrm')) {
+    return 'default-sakurada-fumiriya';
+  }
+  if (lower.includes('arthur-rocketbox.vrm')) {
+    return 'default-arthur-rocketbox';
+  }
+  return undefined;
+}
+
+/**
+ * Mede proporções básicas do rig VRM de forma segura (com fallback para mocks sem `getWorldPosition`).
+ */
+export function measureVrmRigMetrics(
+  humanoid: VrmMotionHumanoidLike | null | undefined,
+): VrmRigMetrics {
+  if (!humanoid) {
+    return { hasUpperChest: true, shoulderRatio: 1.0, forearmRatio: 1.0 };
+  }
+
+  const hasUpperChest = Boolean(humanoid.getNormalizedBoneNode('upperChest'));
+  let shoulderRatio = 1.0;
+  let forearmRatio = 1.0;
+
+  try {
+    const leftUpper = humanoid.getNormalizedBoneNode('leftUpperArm');
+    const rightUpper = humanoid.getNormalizedBoneNode('rightUpperArm');
+    const rightLower = humanoid.getNormalizedBoneNode('rightLowerArm');
+    const rightHand = humanoid.getNormalizedBoneNode('rightHand');
+
+    if (
+      leftUpper?.getWorldPosition &&
+      rightUpper?.getWorldPosition
+    ) {
+      const pL = leftUpper.getWorldPosition(new Vector3());
+      const pR = rightUpper.getWorldPosition(new Vector3());
+      const halfWidth = pL.distanceTo(pR) * 0.5;
+      if (Number.isFinite(halfWidth) && halfWidth > 0.04) {
+        shoulderRatio = clamp(halfWidth / BASELINE_SHOULDER_HALF_WIDTH, 0.75, 2.2);
+      }
+    }
+
+    if (
+      rightUpper?.getWorldPosition &&
+      rightLower?.getWorldPosition &&
+      rightHand?.getWorldPosition
+    ) {
+      const pShoulder = rightUpper.getWorldPosition(new Vector3());
+      const pElbow = rightLower.getWorldPosition(new Vector3());
+      const pWrist = rightHand.getWorldPosition(new Vector3());
+      const upperLen = pShoulder.distanceTo(pElbow);
+      const lowerLen = pElbow.distanceTo(pWrist);
+      if (
+        Number.isFinite(upperLen) &&
+        Number.isFinite(lowerLen) &&
+        upperLen > 0.05 &&
+        lowerLen > 0.05
+      ) {
+        forearmRatio = clamp(lowerLen / upperLen, 0.55, 1.35);
+      }
+    }
+  } catch {
+    // Fallback seguro para rigs parciais ou mocks de teste
+  }
+
+  return { hasUpperChest, shoulderRatio, forearmRatio };
+}
+
+/**
+ * Resolve o perfil de calibração de movimento combinando identidade do avatar e métricas reais do rig.
+ */
+export function resolveAvatarMotionProfile(
+  avatarId?: string,
+  rig?: VrmRigMetrics,
+): AvatarMotionProfile {
+  const hasUpperChest = rig?.hasUpperChest ?? true;
+  const builtIn = avatarId ? BUILT_IN_AVATAR_PROFILES[avatarId] : undefined;
+  if (builtIn) {
+    return {
+      ...builtIn,
+      hasUpperChest,
+    };
+  }
+
+  const shoulderRatio = rig?.shoulderRatio ?? 1.0;
+  const forearmRatio = rig?.forearmRatio ?? 1.0;
+  const shoulderClearance = clamp((shoulderRatio - 1.0) * 0.22, 0, 0.22);
+  const forearmBendComp = clamp((forearmRatio - 1.0) * 0.45, -0.2, 0.12);
+
+  return {
+    id: avatarId || 'custom',
+    swayScale: 0.82,
+    speakingBodyScale: 0.8,
+    speakingArmScale: 0.75,
+    headTiltScale: 0.85,
+    gestureEnergyScale: 0.88,
+    shoulderClearance,
+    forearmBendComp,
+    hasUpperChest,
+    idlePresetPool: IDLE_SPONTANEOUS_GESTURES,
+  };
+}
+
+/**
+ * Compõe quaternion anatômico para o braço superior (`rightUpperArm` / `leftUpperArm`)
+ * em espaço normalizado VRM 1.0 (`+Z` frente, `+Y` cima, `-X` direita, `+X` esquerda).
+ * Ordem: `qForward * qAcross * qDown * qTwist`.
+ */
+export function composeUpperArmQuaternion(
+  side: ArmSide,
+  params: UpperArmPoseParams,
+  target = new Quaternion(),
+): Quaternion {
+  const sideSign = side === 'right' ? 1 : -1;
+  const twist = params.twist ?? 0;
+  const down = params.down;
+  const across = params.across ?? 0;
+  const forward = params.forward ?? 0;
+
+  const qTwist = new Quaternion().setFromAxisAngle(AXIS_X, sideSign * twist);
+  const qDown = new Quaternion().setFromAxisAngle(AXIS_Z, sideSign * down);
+  const qAcross = new Quaternion().setFromAxisAngle(AXIS_Y, sideSign * across);
+  const qForward = new Quaternion().setFromAxisAngle(AXIS_X, -forward);
+
+  return target
+    .copy(qForward)
+    .multiply(qAcross)
+    .multiply(qDown)
+    .multiply(qTwist);
+}
+
+/**
+ * Compõe quaternion anatômico para o antebraço (`rightLowerArm` / `leftLowerArm`)
+ * em espaço normalizado VRM 1.0.
+ * Dobradiça 1-DOF em `Y` (`bend >= 0`, nunca dobra lateralmente em `Z`) + pronação/supinação em `X`.
+ * Ordem: `qBend * qPronate`.
+ */
+export function composeForearmQuaternion(
+  side: ArmSide,
+  params: ForearmPoseParams,
+  target = new Quaternion(),
+): Quaternion {
+  const sideSign = side === 'right' ? 1 : -1;
+  const clampedBend = clamp(params.bend, 0, 2.35);
+  const pronate = params.pronate ?? 0;
+
+  const qBend = new Quaternion().setFromAxisAngle(
+    AXIS_Y,
+    sideSign * clampedBend,
+  );
+  const qPronate = new Quaternion().setFromAxisAngle(
+    AXIS_X,
+    sideSign * pronate,
+  );
+
+  return target.copy(qBend).multiply(qPronate);
+}
+
+/**
+ * Compõe quaternion suave para o pulso (`rightHand` / `leftHand`) em espaço normalizado VRM 1.0.
+ */
+export function composeHandQuaternion(
+  side: ArmSide,
+  params: HandPoseParams,
+  target = new Quaternion(),
+): Quaternion {
+  const sideSign = side === 'right' ? 1 : -1;
+  const pitch = params.pitch ?? 0;
+  const yaw = params.yaw ?? 0;
+  const roll = params.roll ?? 0;
+
+  return target.setFromEuler(
+    new Euler(sideSign * roll, sideSign * yaw, sideSign * pitch, 'XYZ'),
+  );
 }
 
 function addOffset(
@@ -113,25 +434,16 @@ function addOffset(
   }
 }
 
-function setTargetPose(
-  targets: Map<VrmMotionBoneName, TargetPose>,
+function setTargetQuat(
+  targets: Map<VrmMotionBoneName, TargetQuatPose>,
   bone: VrmMotionBoneName,
-  x: number,
-  y: number,
-  z: number,
+  quat: Quaternion,
   weight: number,
 ): void {
-  if (
-    !Number.isFinite(x) ||
-    !Number.isFinite(y) ||
-    !Number.isFinite(z) ||
-    !Number.isFinite(weight)
-  ) {
-    return;
-  }
-  const clampedWeight = Math.min(Math.max(weight, 0), 1);
+  if (!Number.isFinite(weight)) return;
+  const clampedWeight = clamp(weight, 0, 1);
   if (clampedWeight <= 1e-5) return;
-  targets.set(bone, { x, y, z, weight: clampedWeight });
+  targets.set(bone, { quat: quat.clone(), weight: clampedWeight });
 }
 
 function quaternionsClose(a: Quaternion, b: Quaternion): boolean {
@@ -158,37 +470,48 @@ export function convertVrm1QuaternionForVersion(
 }
 
 /**
- * Controlador procedural suave para avatares VRM (0.x e 1.0 via ossos normalizados).
+ * Controlador procedural suave e anatomicamente calibrado para avatares VRM (0.x e 1.0).
  *
- * - Aplica deltas aditivos (`multiply`) para respiração, balanço em repouso,
- *   `nod`, `tilt`, `shake` e movimentos sutis de cabeça/tronco.
- * - Aplica poses-alvo absolutas via `slerp` para os braços em `wave` e `cheer`,
- *   evitando rotações em eixos já inclinados pelo `idle_loop.vrma`.
- * - Converte quaternions de espaço VRM 1.0 para VRM 0.x quando `metaVersion === '0'`.
- * - Mantém rastreamento exato da pose base para nunca acumular rotação frame a frame.
+ * - Usa helpers anatômicos baseados em quaternions para braços, cotovelos (1-DOF Y + pronação X)
+ *   e mãos, evitando deslocamentos/dobras laterais de cotovelo em Z.
+ * - Calibra amplitudes, folga de ombro, compensação de antebraço e pool de idle por perfil VRM
+ *   (5 built-in + medição automática para qualquer `.vrm` importado).
+ * - Aplica suavização exponencial por osso na camada procedural + `speakingArmBlend` dedicado
+ *   para zero snaps em trocas de gestos e transições fala <-> gesto.
  */
 export class VrmMotionController {
   private readonly bones = new Map<VrmMotionBoneName, TrackedBoneState>();
   private readonly metaVersion: VrmMetaVersion;
+  private readonly profile: AvatarMotionProfile;
   private readonly tempEuler = new Euler(0, 0, 0, 'XYZ');
   private readonly tempQuat = new Quaternion();
+  private readonly tempDesiredQuat = new Quaternion();
+  private readonly tempInvBase = new Quaternion();
+  private readonly tempDesiredDelta = new Quaternion();
 
   private breathPhase = 0;
   private breathInhaleImpulse = 0;
   private swayTime = 0;
   private talkGestureTime = 0;
   private speakingBlend = 0;
+  private speakingArmBlend = 0;
   private smoothedVoiceEnergy = 0;
   private thinkingBlend = 0;
-  private idlePresetCountdownSec = 10 + Math.random() * 5;
+  private gestureCrossfadeRemainingSec = 0;
+  private idlePresetCountdownSec = 18 + Math.random() * 10;
   private lastIdlePreset: PlayableGesture | null = null;
   private activeGesture: ActiveGestureState | null = null;
+  private lookAtOffset = { x: 0, y: 0, z: 0 };
 
   constructor(
     humanoid: VrmMotionHumanoidLike | null | undefined,
     metaVersion: VrmMetaVersion = '1',
+    avatarId?: string,
   ) {
     this.metaVersion = metaVersion === '0' ? '0' : '1';
+    const rigMetrics = measureVrmRigMetrics(humanoid);
+    this.profile = resolveAvatarMotionProfile(avatarId, rigMetrics);
+
     if (!humanoid) return;
     for (const boneName of VRM_MOTION_BONE_NAMES) {
       const node = humanoid.getNormalizedBoneNode(boneName);
@@ -197,6 +520,7 @@ export class VrmMotionController {
         node,
         baseQuat: node.quaternion.clone(),
         lastResultQuat: node.quaternion.clone(),
+        smoothedDelta: new Quaternion(),
         hasApplied: false,
       });
     }
@@ -214,9 +538,28 @@ export class VrmMotionController {
     return this.thinkingBlend;
   }
 
+  get motionProfile(): Readonly<AvatarMotionProfile> {
+    return this.profile;
+  }
+
+  /**
+   * Offset dinâmico de olhar (ex.: durante `look_back`) para somar ao `desiredLookAtPos`.
+   */
+  getLookAtOffset(): { x: number; y: number; z: number } {
+    return {
+      x: this.lookAtOffset.x,
+      y: this.lookAtOffset.y,
+      z: this.lookAtOffset.z,
+    };
+  }
+
   triggerGesture(gesture: PlayableGesture, intensity = 1): void {
     const def = GESTURE_DEFINITIONS[gesture];
     if (!def || def.durationMs <= 0) return;
+    if (this.activeGesture) {
+      // Crossfade suave ao interromper um gesto em andamento
+      this.gestureCrossfadeRemainingSec = 0.18;
+    }
     this.activeGesture = {
       gesture,
       elapsedSec: 0,
@@ -236,15 +579,20 @@ export class VrmMotionController {
     this.breathInhaleImpulse = 1;
   }
 
-  private scheduleNextIdlePreset(minSec = 9, maxSec = 15): void {
-    this.idlePresetCountdownSec = minSec + Math.random() * Math.max(0.5, maxSec - minSec);
+  private scheduleNextIdlePreset(minSec = 28, maxSec = 48): void {
+    this.idlePresetCountdownSec =
+      minSec + Math.random() * Math.max(1, maxSec - minSec);
   }
 
   private pickNextIdlePreset(): PlayableGesture {
-    const candidates = IDLE_SPONTANEOUS_GESTURES.filter(
+    const basePool =
+      this.profile.idlePresetPool.length > 0
+        ? this.profile.idlePresetPool
+        : IDLE_SPONTANEOUS_GESTURES;
+    const candidates = basePool.filter(
       (gesture) => gesture !== this.lastIdlePreset,
     );
-    const pool = candidates.length > 0 ? candidates : IDLE_SPONTANEOUS_GESTURES;
+    const pool = candidates.length > 0 ? candidates : basePool;
     const chosen = pool[Math.floor(Math.random() * pool.length)];
     this.lastIdlePreset = chosen;
     return chosen;
@@ -260,7 +608,7 @@ export class VrmMotionController {
     if (this.bones.size === 0) return;
 
     const delta = Number.isFinite(rawDeltaSeconds)
-      ? Math.min(Math.max(rawDeltaSeconds, 0), MAX_DELTA_SECONDS)
+      ? clamp(rawDeltaSeconds, 0, MAX_DELTA_SECONDS)
       : 0;
     const globalIntensity = clampMotionIntensity(
       rawSettings.intensity,
@@ -268,7 +616,17 @@ export class VrmMotionController {
     );
 
     const offsets = new Map<VrmMotionBoneName, EulerOffset>();
-    const targetPoses = new Map<VrmMotionBoneName, TargetPose>();
+    const targetPoses = new Map<VrmMotionBoneName, TargetQuatPose>();
+    let targetLookAtX = 0;
+    let targetLookAtY = 0;
+    let targetLookAtZ = 0;
+
+    if (this.gestureCrossfadeRemainingSec > 0) {
+      this.gestureCrossfadeRemainingSec = Math.max(
+        0,
+        this.gestureCrossfadeRemainingSec - delta,
+      );
+    }
 
     // Decay synchronized breath inhale impulse
     if (this.breathInhaleImpulse > 0.001) {
@@ -278,201 +636,313 @@ export class VrmMotionController {
       }
     }
 
-    // 1. Respiração suave (~3,8s em repouso; levemente mais viva durante a fala + impulso nas pausas)
+    // 1. Respiração suave (~4,0s em repouso; levemente mais viva na fala + impulso nas pausas)
     if (rawSettings.breathingEnabled && globalIntensity > 0.001) {
       const breathFreq = isSpeaking
-        ? (Math.PI * 2) / 3.2
-        : (Math.PI * 2) / 3.8;
+        ? (Math.PI * 2) / 3.4
+        : (Math.PI * 2) / 4.0;
       this.breathPhase = (this.breathPhase + delta * breathFreq) % (Math.PI * 2);
-      const breathWave = Math.sin(this.breathPhase) + this.breathInhaleImpulse * 0.85;
-      const breathScale = globalIntensity * (isSpeaking ? 1.25 : 1.0);
+      const breathWave =
+        Math.sin(this.breathPhase) + this.breathInhaleImpulse * 0.75;
+      const breathScale = globalIntensity * (isSpeaking ? 1.15 : 1.0);
 
-      // Em espaço normalizado VRM 1.0: -X abre o peito; ombros +Z (esq) / -Z (dir) sobem
-      addOffset(offsets, 'chest', -0.028 * breathWave * breathScale, 0, 0);
-      addOffset(offsets, 'upperChest', -0.018 * breathWave * breathScale, 0, 0);
-      addOffset(offsets, 'leftShoulder', 0, 0, 0.024 * breathWave * breathScale);
-      addOffset(offsets, 'rightShoulder', 0, 0, -0.024 * breathWave * breathScale);
-    }
-
-    // 2. Balanço orgânico em repouso (frequências não-harmônicas evitam aspecto robótico)
-    if (rawSettings.idleSwayEnabled && globalIntensity > 0.001) {
-      this.swayTime += delta;
-      const t = this.swayTime;
-      const s = globalIntensity;
-
+      // Modelos sem upperChest (ex.: Seed-san) absorvem a expansão no chest
+      if (this.profile.hasUpperChest) {
+        addOffset(offsets, 'chest', -0.022 * breathWave * breathScale, 0, 0);
+        addOffset(
+          offsets,
+          'upperChest',
+          -0.014 * breathWave * breathScale,
+          0,
+          0,
+        );
+      } else {
+        addOffset(offsets, 'chest', -0.034 * breathWave * breathScale, 0, 0);
+      }
       addOffset(
         offsets,
-        'hips',
+        'leftShoulder',
         0,
-        Math.sin(t * 0.43 + 0.3) * 0.018 * s,
-        Math.sin(t * 0.53) * 0.014 * s,
-      );
-      addOffset(
-        offsets,
-        'spine',
-        Math.sin(t * 0.37) * 0.014 * s,
-        Math.sin(t * 0.43 + 0.5) * 0.016 * s,
-        Math.sin(t * 0.53) * 0.026 * s,
-      );
-      addOffset(
-        offsets,
-        'neck',
         0,
-        Math.sin(t * 0.29 + 0.7) * 0.032 * s,
-        Math.sin(t * 0.41 + 1.1) * 0.018 * s,
+        0.018 * breathWave * breathScale,
       );
       addOffset(
         offsets,
-        'head',
-        Math.sin(t * 0.61) * 0.016 * s,
-        Math.sin(t * 0.31 + 1.6) * 0.042 * s,
-        Math.sin(t * 0.47 + 0.4) * 0.026 * s,
+        'rightShoulder',
+        0,
+        0,
+        -0.018 * breathWave * breathScale,
       );
     }
 
-    // 2.2. Movimento expressivo estilo VTuber durante a fala (balanço lateral + ênfase vocal + gesticulação de mãos)
+    // 2.2. Estado de fala e energia vocal suavizada
     const speakingMotionActive =
       isSpeaking &&
       rawSettings.speakingMotionEnabled !== false &&
       globalIntensity > 0.001;
     const speakTarget = speakingMotionActive ? 1 : 0;
-    const speakTau = speakingMotionActive ? 0.24 : 0.32;
-    this.speakingBlend += (speakTarget - this.speakingBlend) * (1 - Math.exp(-delta / speakTau));
+    const speakTau = speakingMotionActive ? 0.26 : 0.34;
+    this.speakingBlend +=
+      (speakTarget - this.speakingBlend) * (1 - Math.exp(-delta / speakTau));
     if (Math.abs(this.speakingBlend - speakTarget) < 0.002) {
       this.speakingBlend = speakTarget;
     }
 
-    const rawMouth = Math.min(Math.max(speakingContext?.mouthLevel ?? (isSpeaking ? 0.35 : 0), 0), 1);
-    const targetVoiceEnergy = speakingMotionActive ? Math.min(1, rawMouth * 1.45) : 0;
+    const rawMouth = clamp(
+      speakingContext?.mouthLevel ?? (isSpeaking ? 0.32 : 0),
+      0,
+      1,
+    );
+    const targetVoiceEnergy = speakingMotionActive
+      ? Math.min(1, rawMouth * 1.35)
+      : 0;
     this.smoothedVoiceEnergy +=
-      (targetVoiceEnergy - this.smoothedVoiceEnergy) * (1 - Math.exp(-delta / 0.09));
+      (targetVoiceEnergy - this.smoothedVoiceEnergy) *
+      (1 - Math.exp(-delta / 0.14));
+    if (this.smoothedVoiceEnergy < 0.002 && targetVoiceEnergy === 0) {
+      this.smoothedVoiceEnergy = 0;
+    }
 
-    if (this.speakingBlend > 0.005 && globalIntensity > 0.001) {
-      this.talkGestureTime += delta * (0.95 + this.smoothedVoiceEnergy * 0.75);
-      const st = this.talkGestureTime;
-      const emotion = speakingContext?.emotion ?? 'neutral';
-      const emotionMult =
-        emotion === 'happy' || emotion === 'surprised'
-          ? 1.25
-          : emotion === 'angry'
-            ? 1.15
-            : emotion === 'sad'
-              ? 0.65
-              : 1.0;
-      const w = this.speakingBlend * Math.min(globalIntensity, 1.35) * emotionMult;
-      const ve = this.smoothedVoiceEnergy;
+    // 2. Balanço orgânico em repouso (sutil, lento e atenuado durante a fala)
+    if (rawSettings.idleSwayEnabled && globalIntensity > 0.001) {
+      this.swayTime += delta;
+      const t = this.swayTime;
+      const speechAttenuation = 1 - this.speakingBlend * 0.65;
+      const s = globalIntensity * this.profile.swayScale * speechAttenuation;
+      const hs = s * this.profile.headTiltScale;
 
-      // Balanço corporal de um lado pro outro (quadril -> coluna -> peito -> cabeça)
       addOffset(
         offsets,
         'hips',
         0,
-        Math.sin(st * 1.05) * 0.045 * w,
-        Math.sin(st * 0.85) * 0.032 * w,
+        Math.sin(t * 0.27 + 0.3) * 0.009 * s,
+        Math.sin(t * 0.33) * 0.007 * s,
       );
       addOffset(
         offsets,
         'spine',
-        (Math.sin(st * 1.65) * 0.022 + ve * 0.032) * w,
-        Math.sin(st * 1.05 + 0.35) * 0.055 * w,
-        Math.sin(st * 0.85 + 0.2) * 0.068 * w,
-      );
-      addOffset(
-        offsets,
-        'chest',
-        (-0.015 + ve * 0.028) * w,
-        Math.sin(st * 1.05 + 0.55) * 0.03 * w,
-        Math.sin(st * 0.85 + 0.45) * 0.045 * w,
+        Math.sin(t * 0.24) * 0.007 * s,
+        Math.sin(t * 0.27 + 0.5) * 0.009 * s,
+        Math.sin(t * 0.33) * 0.013 * s,
       );
       addOffset(
         offsets,
         'neck',
-        ve * Math.sin(st * 3.4) * 0.025 * w,
-        Math.sin(st * 0.92 + 0.4) * 0.042 * w,
-        Math.sin(st * 1.18 + 0.3) * 0.038 * w,
+        0,
+        Math.sin(t * 0.22 + 0.7) * 0.015 * hs,
+        Math.sin(t * 0.31 + 1.1) * 0.009 * hs,
       );
       addOffset(
         offsets,
         'head',
-        (Math.sin(st * 2.9) * 0.026 + ve * Math.sin(st * 4.3) * 0.055) * w,
-        Math.sin(st * 0.92 + 0.9) * 0.072 * w,
-        Math.sin(st * 1.18 + 0.65) * 0.082 * w,
+        Math.sin(t * 0.42) * 0.008 * hs,
+        Math.sin(t * 0.23 + 1.6) * 0.021 * hs,
+        Math.sin(t * 0.35 + 0.4) * 0.013 * hs,
+      );
+    }
+
+    // 2.3. Movimento corporal contido e natural durante a fala + gesticulação conversacional
+    const wantSpeakingArms =
+      speakingMotionActive &&
+      !this.activeGesture &&
+      rawSettings.gesturesEnabled;
+    const armTarget = wantSpeakingArms ? 1 : 0;
+    const armTau = wantSpeakingArms ? 0.35 : 0.16;
+    this.speakingArmBlend +=
+      (armTarget - this.speakingArmBlend) * (1 - Math.exp(-delta / armTau));
+    if (Math.abs(this.speakingArmBlend - armTarget) < 0.002) {
+      this.speakingArmBlend = armTarget;
+    }
+
+    if (this.speakingBlend > 0.005 && globalIntensity > 0.001) {
+      const ve = this.smoothedVoiceEnergy;
+      this.talkGestureTime += delta * (0.62 + ve * 0.25);
+      const st = this.talkGestureTime;
+      const emotion = speakingContext?.emotion ?? 'neutral';
+      const emotionMult =
+        emotion === 'happy' || emotion === 'surprised'
+          ? 1.14
+          : emotion === 'angry'
+            ? 1.08
+            : emotion === 'sad'
+              ? 0.65
+              : 1.0;
+      const w =
+        this.speakingBlend *
+        Math.min(globalIntensity, 1.25) *
+        this.profile.speakingBodyScale *
+        emotionMult;
+      const hw = w * this.profile.headTiltScale;
+
+      // Balanço corporal sutil e natural (~3° a ~6° somados na cadeia inteira)
+      addOffset(
+        offsets,
+        'hips',
+        0,
+        Math.sin(st * 0.72) * 0.014 * w,
+        Math.sin(st * 0.58) * 0.011 * w,
+      );
+      addOffset(
+        offsets,
+        'spine',
+        (Math.sin(st * 1.05) * 0.009 + ve * 0.014) * w,
+        Math.sin(st * 0.72 + 0.35) * 0.018 * w,
+        Math.sin(st * 0.58 + 0.2) * 0.022 * w,
+      );
+      addOffset(
+        offsets,
+        'chest',
+        (-0.008 + ve * 0.012) * w,
+        Math.sin(st * 0.72 + 0.55) * 0.012 * w,
+        Math.sin(st * 0.58 + 0.45) * 0.016 * w,
+      );
+      // Micro-ênfases orgânicas na cabeça/pescoço ligadas à cadência vocal
+      const vocalEmphasis = ve * Math.sin(st * 1.95);
+      addOffset(
+        offsets,
+        'neck',
+        vocalEmphasis * 0.014 * hw,
+        Math.sin(st * 0.68 + 0.4) * 0.018 * hw,
+        Math.sin(st * 0.84 + 0.3) * 0.014 * hw,
+      );
+      addOffset(
+        offsets,
+        'head',
+        (Math.sin(st * 1.45) * 0.012 + vocalEmphasis * 0.028) * hw,
+        Math.sin(st * 0.68 + 0.9) * 0.028 * hw,
+        Math.sin(st * 0.84 + 0.65) * 0.026 * hw,
       );
 
-      // Postura emocional leve no tronco/ombros
+      // Postura emocional leve no tronco/cabeça
       if (emotion === 'sad') {
-        addOffset(offsets, 'chest', 0.055 * this.speakingBlend * globalIntensity, 0, 0);
-        addOffset(offsets, 'head', 0.07 * this.speakingBlend * globalIntensity, 0, 0);
+        addOffset(
+          offsets,
+          'chest',
+          0.04 * this.speakingBlend * globalIntensity * this.profile.speakingBodyScale,
+          0,
+          0,
+        );
+        addOffset(
+          offsets,
+          'head',
+          0.05 * this.speakingBlend * globalIntensity * this.profile.headTiltScale,
+          0,
+          0,
+        );
       } else if (emotion === 'angry') {
-        addOffset(offsets, 'spine', 0.045 * this.speakingBlend * globalIntensity, 0, 0);
+        addOffset(
+          offsets,
+          'spine',
+          0.032 * this.speakingBlend * globalIntensity * this.profile.speakingBodyScale,
+          0,
+          0,
+        );
       } else if (emotion === 'happy') {
-        addOffset(offsets, 'chest', -0.03 * this.speakingBlend * globalIntensity, 0, 0);
+        addOffset(
+          offsets,
+          'chest',
+          -0.022 * this.speakingBlend * globalIntensity * this.profile.speakingBodyScale,
+          0,
+          0,
+        );
       }
 
-      // Gesticulação natural de mãos/braços alternando suavemente enquanto fala
-      // (cedendo prioridade imediatamente quando há um gesto explícito da IA)
-      if (!this.activeGesture && rawSettings.gesturesEnabled) {
-        // Alternância orgânica entre mão direita, mão esquerda e ambas abertas
-        const cycle = (st * 0.42) % (Math.PI * 2);
-        const rightLead = Math.max(0, Math.sin(cycle));
-        const leftLead = Math.max(0, Math.sin(cycle + Math.PI * 0.72));
-        const baseArmWeight =
-          this.speakingBlend * Math.min(globalIntensity, 1.1) * (0.28 + ve * 0.42);
-        const rightWeight = Math.min(0.76, baseArmWeight * (0.35 + rightLead * 0.85));
-        const leftWeight = Math.min(0.76, baseArmWeight * (0.35 + leftLead * 0.85));
-        const pulseR = Math.sin(st * 2.6) * (0.08 + ve * 0.14);
-        const pulseL = Math.sin(st * 2.4 + 1.4) * (0.08 + ve * 0.14);
+      // Gesticulação conversacional intermitente e contida (com fade suave via speakingArmBlend)
+      if (this.speakingArmBlend > 0.005) {
+        const voiceGate = smoothstep(0.1, 0.26, ve);
+        // Envelope lento de frases: braços descansam ~40% do tempo
+        const phraseWave = Math.sin(st * 0.34);
+        const phraseActivity = smoothstep(-0.15, 0.35, phraseWave);
+        const handSelector = Math.sin(st * 0.21 + 0.6);
+        const rightLead = smoothstep(-0.2, 0.6, handSelector);
+        const leftLead = smoothstep(-0.2, 0.6, -handSelector);
 
-        if (rightWeight > 0.04) {
-          setTargetPose(
+        const maxArmWeight =
+          this.speakingArmBlend *
+          Math.min(globalIntensity, 1.1) *
+          this.profile.speakingArmScale *
+          voiceGate *
+          phraseActivity *
+          (0.26 + ve * 0.18);
+
+        const rightWeight = clamp(
+          maxArmWeight * (0.28 + rightLead * 0.72),
+          0,
+          0.46,
+        );
+        const leftWeight = clamp(
+          maxArmWeight * (0.28 + leftLead * 0.72),
+          0,
+          0.46,
+        );
+
+        const pulseR = Math.sin(st * 1.65) * (0.045 + ve * 0.065);
+        const pulseL = Math.sin(st * 1.52 + 1.3) * (0.045 + ve * 0.065);
+        const clearance = this.profile.shoulderClearance;
+        const bendComp = this.profile.forearmBendComp;
+
+        if (rightWeight > 0.02) {
+          setTargetQuat(
             targetPoses,
             'rightUpperArm',
-            -0.38 - ve * 0.12,
-            0.24 + pulseR * 0.5,
-            0.76 - rightLead * 0.18,
+            composeUpperArmQuaternion('right', {
+              down: 1.0 - rightLead * 0.08 - clearance * 0.25,
+              forward: 0.24 + ve * 0.08 + pulseR * 0.35,
+              across: 0.06 - clearance * 0.45 + pulseR * 0.25,
+              twist: -0.14,
+            }),
             rightWeight,
           );
-          setTargetPose(
+          setTargetQuat(
             targetPoses,
             'rightLowerArm',
-            0,
-            1.28 + pulseR + ve * 0.2,
-            -0.12,
+            composeForearmQuaternion('right', {
+              bend: 0.96 + pulseR * 0.9 + ve * 0.14 + bendComp,
+              pronate: 0.32 + pulseR * 0.4,
+            }),
             rightWeight,
           );
-          setTargetPose(
+          setTargetQuat(
             targetPoses,
             'rightHand',
-            0.08 * pulseR,
-            0.12 * pulseR,
-            -0.18 - ve * 0.1,
+            composeHandQuaternion('right', {
+              pitch: 0.06 + pulseR * 0.4,
+              yaw: 0.05 * pulseR,
+              roll: 0.08,
+            }),
             rightWeight,
           );
         }
 
-        if (leftWeight > 0.04) {
-          setTargetPose(
+        if (leftWeight > 0.02) {
+          setTargetQuat(
             targetPoses,
             'leftUpperArm',
-            -0.38 - ve * 0.12,
-            -0.24 - pulseL * 0.5,
-            -0.76 + leftLead * 0.18,
+            composeUpperArmQuaternion('left', {
+              down: 1.0 - leftLead * 0.08 - clearance * 0.25,
+              forward: 0.24 + ve * 0.08 + pulseL * 0.35,
+              across: 0.06 - clearance * 0.45 + pulseL * 0.25,
+              twist: -0.14,
+            }),
             leftWeight,
           );
-          setTargetPose(
+          setTargetQuat(
             targetPoses,
             'leftLowerArm',
-            0,
-            -1.28 - pulseL - ve * 0.2,
-            0.12,
+            composeForearmQuaternion('left', {
+              bend: 0.96 + pulseL * 0.9 + ve * 0.14 + bendComp,
+              pronate: 0.32 + pulseL * 0.4,
+            }),
             leftWeight,
           );
-          setTargetPose(
+          setTargetQuat(
             targetPoses,
             'leftHand',
-            0.08 * pulseL,
-            -0.12 * pulseL,
-            0.18 + ve * 0.1,
+            composeHandQuaternion('left', {
+              pitch: 0.06 + pulseL * 0.4,
+              yaw: 0.05 * pulseL,
+              roll: 0.08,
+            }),
             leftWeight,
           );
         }
@@ -488,20 +958,24 @@ export class VrmMotionController {
     const thinkingTarget = wantThinking ? 1 : 0;
     const thinkingTau = wantThinking ? 0.28 : 0.2;
     const thinkingAlpha = 1 - Math.exp(-delta / thinkingTau);
-    this.thinkingBlend += (thinkingTarget - this.thinkingBlend) * thinkingAlpha;
+    this.thinkingBlend +=
+      (thinkingTarget - this.thinkingBlend) * thinkingAlpha;
     if (Math.abs(this.thinkingBlend - thinkingTarget) < 0.002) {
       this.thinkingBlend = thinkingTarget;
     }
     if (this.thinkingBlend > 0.002 && globalIntensity > 0.001) {
-      const w = this.thinkingBlend * Math.min(globalIntensity, 1.25);
-      addOffset(offsets, 'head', -0.08 * w, 0.11 * w, 0.13 * w);
-      addOffset(offsets, 'neck', -0.025 * w, 0.04 * w, 0.045 * w);
+      const w =
+        this.thinkingBlend *
+        Math.min(globalIntensity, 1.25) *
+        this.profile.headTiltScale;
+      addOffset(offsets, 'head', -0.075 * w, 0.1 * w, 0.12 * w);
+      addOffset(offsets, 'neck', -0.024 * w, 0.036 * w, 0.04 * w);
     }
 
-    // 2.8. Agendador orgânico de presets em repouso (coçar cabeça, olhar para trás, alongar, etc.)
+    // 2.8. Agendador orgânico de presets em repouso (intervalo natural 28–48s)
     if (isSpeaking || isThinking) {
-      if (this.idlePresetCountdownSec < 6) {
-        this.scheduleNextIdlePreset(7, 13);
+      if (this.idlePresetCountdownSec < 12) {
+        this.scheduleNextIdlePreset(18, 30);
       }
     } else if (
       !this.activeGesture &&
@@ -513,8 +987,8 @@ export class VrmMotionController {
       this.idlePresetCountdownSec -= delta;
       if (this.idlePresetCountdownSec <= 0) {
         const chosen = this.pickNextIdlePreset();
-        this.triggerGesture(chosen, 0.78);
-        this.scheduleNextIdlePreset(10, 17);
+        this.triggerGesture(chosen, 0.68);
+        this.scheduleNextIdlePreset(28, 48);
       }
     }
 
@@ -532,19 +1006,61 @@ export class VrmMotionController {
         if (progress >= 1) {
           this.activeGesture = null;
         } else {
-          this.applyGestureMotion(
+          const lookOffset = this.applyGestureMotion(
             offsets,
             targetPoses,
             this.activeGesture.gesture,
             progress,
             this.activeGesture.intensity * globalIntensity,
           );
+          if (lookOffset) {
+            targetLookAtX = lookOffset.x;
+            targetLookAtY = lookOffset.y;
+            targetLookAtZ = lookOffset.z;
+          }
         }
       }
     }
 
-    // 4. Aplicação sem acúmulo: se o osso não foi sobrescrito externamente (mixer),
-    //    restauramos exatamente a pose base antes de aplicar slerp / multiply.
+    // Suaviza o lookAtOffset para acompanhar o olhar durante `look_back`
+    const lookSmoothAlpha = 1 - Math.exp(-delta / 0.14);
+    this.lookAtOffset.x +=
+      (targetLookAtX - this.lookAtOffset.x) * lookSmoothAlpha;
+    this.lookAtOffset.y +=
+      (targetLookAtY - this.lookAtOffset.y) * lookSmoothAlpha;
+    this.lookAtOffset.z +=
+      (targetLookAtZ - this.lookAtOffset.z) * lookSmoothAlpha;
+    if (
+      Math.abs(this.lookAtOffset.x) < 1e-4 &&
+      Math.abs(this.lookAtOffset.y) < 1e-4 &&
+      Math.abs(this.lookAtOffset.z) < 1e-4 &&
+      targetLookAtX === 0 &&
+      targetLookAtY === 0 &&
+      targetLookAtZ === 0
+    ) {
+      this.lookAtOffset.x = 0;
+      this.lookAtOffset.y = 0;
+      this.lookAtOffset.z = 0;
+    }
+
+    // Verifica se todo movimento procedural está desativado para retorno imediato à pose base
+    const allMotionDisabled =
+      globalIntensity <= 0.001 ||
+      (!rawSettings.breathingEnabled &&
+        !rawSettings.idleSwayEnabled &&
+        !speakingMotionActive &&
+        this.speakingBlend === 0 &&
+        this.speakingArmBlend === 0 &&
+        !wantThinking &&
+        this.thinkingBlend === 0 &&
+        !this.activeGesture);
+
+    const smoothTau =
+      this.gestureCrossfadeRemainingSec > 0 ? 0.11 : 0.065;
+    const boneSmoothAlpha =
+      delta > 0 ? 1 - Math.exp(-delta / smoothTau) : 1;
+
+    // 4. Aplicação sem acúmulo + suavização exponencial por osso na camada procedural
     for (const [boneName, state] of this.bones) {
       const current = state.node.quaternion;
       if (state.hasApplied && quaternionsClose(current, state.lastResultQuat)) {
@@ -553,12 +1069,23 @@ export class VrmMotionController {
         state.baseQuat.copy(current);
       }
 
+      if (allMotionDisabled) {
+        state.smoothedDelta.identity();
+        state.lastResultQuat.copy(current);
+        state.hasApplied = true;
+        continue;
+      }
+
+      // Calcula a pose desejada para este frame a partir de baseQuat
+      this.tempDesiredQuat.copy(state.baseQuat);
+      let hasDesiredMotion = false;
+
       const targetPose = targetPoses.get(boneName);
       if (targetPose) {
-        this.tempEuler.set(targetPose.x, targetPose.y, targetPose.z, 'XYZ');
-        this.tempQuat.setFromEuler(this.tempEuler);
+        this.tempQuat.copy(targetPose.quat);
         convertVrm1QuaternionForVersion(this.tempQuat, this.metaVersion);
-        current.slerp(this.tempQuat, targetPose.weight);
+        this.tempDesiredQuat.slerp(this.tempQuat, targetPose.weight);
+        hasDesiredMotion = true;
       }
 
       const offset = offsets.get(boneName);
@@ -571,9 +1098,28 @@ export class VrmMotionController {
         this.tempEuler.set(offset.x, offset.y, offset.z, 'XYZ');
         this.tempQuat.setFromEuler(this.tempEuler);
         convertVrm1QuaternionForVersion(this.tempQuat, this.metaVersion);
-        current.multiply(this.tempQuat);
+        this.tempDesiredQuat.multiply(this.tempQuat);
+        hasDesiredMotion = true;
       }
 
+      if (hasDesiredMotion) {
+        this.tempInvBase.copy(state.baseQuat).invert();
+        this.tempDesiredDelta
+          .copy(this.tempInvBase)
+          .multiply(this.tempDesiredQuat);
+      } else {
+        this.tempDesiredDelta.identity();
+      }
+
+      state.smoothedDelta.slerp(this.tempDesiredDelta, boneSmoothAlpha);
+      if (
+        !hasDesiredMotion &&
+        state.smoothedDelta.angleTo(IDENTITY_QUAT) < 1e-4
+      ) {
+        state.smoothedDelta.identity();
+      }
+
+      current.copy(state.baseQuat).multiply(state.smoothedDelta);
       state.lastResultQuat.copy(current);
       state.hasApplied = true;
     }
@@ -581,383 +1127,494 @@ export class VrmMotionController {
 
   private applyGestureMotion(
     offsets: Map<VrmMotionBoneName, EulerOffset>,
-    targetPoses: Map<VrmMotionBoneName, TargetPose>,
+    targetPoses: Map<VrmMotionBoneName, TargetQuatPose>,
     gesture: PlayableGesture,
     t: number,
-    scale: number,
-  ): void {
+    rawScale: number,
+  ): { x: number; y: number; z: number } | null {
+    const energy = this.profile.gestureEnergyScale;
+    const scale = rawScale * energy;
+    const headScale = scale * this.profile.headTiltScale;
+    const clearance = this.profile.shoulderClearance;
+    const bendComp = this.profile.forearmBendComp;
+
     switch (gesture) {
       case 'wave': {
         const env = smoothEnvelope(t, 0.22, 0.78);
-        const blendWeight = Math.min(Math.max(env * Math.min(scale, 1), 0), 1);
-        const wavePhase = t * Math.PI * 2 * 3.0;
+        const blendWeight = clamp(env * Math.min(rawScale, 1), 0, 1);
+        const wavePhase = t * Math.PI * 2 * 2.8;
+        const waveOsc = Math.sin(wavePhase);
 
-        // Pose-alvo absoluta em espaço normalizado VRM 1.0 (braço direito à altura do rosto)
-        setTargetPose(targetPoses, 'rightUpperArm', -1.35, 0.25, 0.2, blendWeight);
-        setTargetPose(
+        // Mão direita sobe naturalmente ao lado do rosto/ombro com palma para frente
+        setTargetQuat(
+          targetPoses,
+          'rightUpperArm',
+          composeUpperArmQuaternion('right', {
+            down: -0.15 + clearance * 0.35,
+            forward: 0.45,
+            across: 0.14 - clearance * 0.25,
+            twist: -0.45,
+          }),
+          blendWeight,
+        );
+        setTargetQuat(
           targetPoses,
           'rightLowerArm',
-          0,
-          1.65 + Math.sin(wavePhase) * 0.28,
-          0.15,
+          composeForearmQuaternion('right', {
+            bend: 1.45 + waveOsc * 0.18 + bendComp * 0.5,
+            pronate: -0.2 + waveOsc * 0.14,
+          }),
           blendWeight,
         );
-        setTargetPose(
+        setTargetQuat(
           targetPoses,
           'rightHand',
-          0,
-          Math.sin(wavePhase - 0.5) * 0.18,
-          0,
+          composeHandQuaternion('right', {
+            pitch: 0.08,
+            yaw: waveOsc * 0.22,
+            roll: 0.06,
+          }),
           blendWeight,
         );
 
-        // Cabeça levemente inclinada e tronco sutil como delta aditivo
-        addOffset(offsets, 'head', -0.03 * env * scale, 0, 0.08 * env * scale);
-        addOffset(offsets, 'spine', 0, 0, 0.025 * env * scale);
-        break;
+        addOffset(offsets, 'head', -0.025 * env * headScale, 0, 0.065 * env * headScale);
+        addOffset(offsets, 'spine', 0, 0, 0.02 * env * scale);
+        return null;
       }
+
       case 'nod': {
-        const env = smoothEnvelope(t, 0.12, 0.88);
-        // 2 acenos positivos naturais (abaixa a cabeça e retorna)
+        const env = smoothEnvelope(t, 0.14, 0.86);
         const pulse = (0.5 - 0.5 * Math.cos(t * Math.PI * 2 * 2)) * env;
-        addOffset(offsets, 'head', 0.2 * pulse * scale, 0, 0);
-        addOffset(offsets, 'neck', 0.09 * pulse * scale, 0, 0);
-        break;
+        addOffset(offsets, 'head', 0.17 * pulse * headScale, 0, 0);
+        addOffset(offsets, 'neck', 0.075 * pulse * headScale, 0, 0);
+        return null;
       }
+
       case 'tilt': {
         const env = smoothEnvelope(t, 0.26, 0.74);
         addOffset(
           offsets,
           'head',
           0,
-          -0.04 * env * scale,
-          0.24 * env * scale,
+          -0.035 * env * headScale,
+          0.21 * env * headScale,
         );
-        addOffset(offsets, 'neck', 0, 0, 0.08 * env * scale);
-        addOffset(offsets, 'spine', 0, 0, 0.025 * env * scale);
-        break;
+        addOffset(offsets, 'neck', 0, 0, 0.07 * env * headScale);
+        addOffset(offsets, 'spine', 0, 0, 0.02 * env * scale);
+        return null;
       }
+
       case 'shake': {
         const env = smoothEnvelope(t, 0.14, 0.86);
         const osc = Math.sin(t * Math.PI * 2 * 2) * env;
-        addOffset(offsets, 'head', 0, 0.21 * osc * scale, 0);
-        addOffset(offsets, 'neck', 0, 0.07 * osc * scale, 0);
-        break;
+        addOffset(offsets, 'head', 0, 0.19 * osc * headScale, 0);
+        addOffset(offsets, 'neck', 0, 0.065 * osc * headScale, 0);
+        return null;
       }
+
       case 'cheer': {
         const env = smoothEnvelope(t, 0.22, 0.76);
-        const blendWeight = Math.min(Math.max(env * Math.min(scale, 1), 0), 1);
-        const bounce = Math.abs(Math.sin(t * Math.PI * 4));
+        const blendWeight = clamp(env * Math.min(rawScale, 1) * (0.78 + 0.22 * energy), 0, 1);
+        const bounce = Math.abs(Math.sin(t * Math.PI * 3.5));
 
-        // Poses-alvo simétricas em espaço normalizado VRM 1.0 (braços para cima e à frente)
-        setTargetPose(
+        // Braços erguidos comemorando de forma natural (zero dobra lateral Z no cotovelo)
+        setTargetQuat(
           targetPoses,
           'rightUpperArm',
-          -0.35,
-          0.32,
-          -0.52 + bounce * 0.1,
+          composeUpperArmQuaternion('right', {
+            down: -0.58 + bounce * 0.12 + clearance * 0.3,
+            forward: 0.42,
+            across: 0.12 - clearance * 0.2,
+            twist: -0.35,
+          }),
           blendWeight,
         );
-        setTargetPose(
+        setTargetQuat(
           targetPoses,
           'leftUpperArm',
-          -0.35,
-          -0.32,
-          0.52 - bounce * 0.1,
+          composeUpperArmQuaternion('left', {
+            down: -0.58 + bounce * 0.12 + clearance * 0.3,
+            forward: 0.42,
+            across: 0.12 - clearance * 0.2,
+            twist: -0.35,
+          }),
           blendWeight,
         );
-        setTargetPose(
+        setTargetQuat(
           targetPoses,
           'rightLowerArm',
-          0,
-          0.35,
-          -0.65 + bounce * 0.16,
+          composeForearmQuaternion('right', {
+            bend: 0.95 + bounce * 0.22 + bendComp * 0.5,
+            pronate: -0.25,
+          }),
           blendWeight,
         );
-        setTargetPose(
+        setTargetQuat(
           targetPoses,
           'leftLowerArm',
-          0,
-          -0.35,
-          0.65 - bounce * 0.16,
+          composeForearmQuaternion('left', {
+            bend: 0.95 + bounce * 0.22 + bendComp * 0.5,
+            pronate: -0.25,
+          }),
           blendWeight,
         );
-
-        // Tronco e cabeça leves como delta aditivo
-        addOffset(offsets, 'chest', -0.06 * env * scale, 0, 0);
-        addOffset(
-          offsets,
-          'head',
-          (-0.06 - bounce * 0.04) * env * scale,
-          0,
-          0,
-        );
-        break;
-      }
-      case 'scratch_head': {
-        const env = smoothEnvelope(t, 0.22, 0.78);
-        const blendWeight = Math.min(Math.max(env * Math.min(scale, 1), 0), 1);
-        const osc = Math.sin(t * Math.PI * 2 * 3.5);
-
-        setTargetPose(
-          targetPoses,
-          'rightUpperArm',
-          -1.45,
-          0.35,
-          -0.35,
-          blendWeight,
-        );
-        setTargetPose(
-          targetPoses,
-          'rightLowerArm',
-          0,
-          1.85 + osc * 0.14,
-          0.25,
-          blendWeight,
-        );
-        setTargetPose(
+        setTargetQuat(
           targetPoses,
           'rightHand',
-          0.15,
-          osc * 0.22,
-          -0.1,
+          composeHandQuaternion('right', { pitch: 0.12, yaw: 0.06 }),
+          blendWeight,
+        );
+        setTargetQuat(
+          targetPoses,
+          'leftHand',
+          composeHandQuaternion('left', { pitch: 0.12, yaw: 0.06 }),
+          blendWeight,
+        );
+
+        addOffset(offsets, 'chest', -0.05 * env * scale, 0, 0);
+        addOffset(
+          offsets,
+          'head',
+          (-0.05 - bounce * 0.03) * env * headScale,
+          0,
+          0,
+        );
+        return null;
+      }
+
+      case 'scratch_head': {
+        const env = smoothEnvelope(t, 0.24, 0.76);
+        const blendWeight = clamp(env * Math.min(rawScale, 1), 0, 1);
+        const osc = Math.sin(t * Math.PI * 2 * 3.0);
+
+        setTargetQuat(
+          targetPoses,
+          'rightUpperArm',
+          composeUpperArmQuaternion('right', {
+            down: -0.45 + clearance * 0.35,
+            forward: 0.52,
+            across: 0.22 - clearance * 0.3,
+            twist: -0.55,
+          }),
+          blendWeight,
+        );
+        setTargetQuat(
+          targetPoses,
+          'rightLowerArm',
+          composeForearmQuaternion('right', {
+            bend: 1.92 + osc * 0.1 + bendComp,
+            pronate: 0.22,
+          }),
+          blendWeight,
+        );
+        setTargetQuat(
+          targetPoses,
+          'rightHand',
+          composeHandQuaternion('right', {
+            pitch: 0.18 + osc * 0.14,
+            yaw: osc * 0.16,
+            roll: -0.1,
+          }),
           blendWeight,
         );
 
         addOffset(
           offsets,
           'head',
-          0.08 * env * scale,
-          -0.1 * env * scale,
-          -0.14 * env * scale,
+          0.065 * env * headScale,
+          -0.08 * env * headScale,
+          -0.11 * env * headScale,
         );
         addOffset(
           offsets,
           'neck',
-          0.03 * env * scale,
-          -0.04 * env * scale,
-          -0.05 * env * scale,
+          0.025 * env * headScale,
+          -0.035 * env * headScale,
+          -0.04 * env * headScale,
         );
-        addOffset(offsets, 'spine', 0, 0, -0.03 * env * scale);
-        break;
+        addOffset(offsets, 'spine', 0, 0, -0.022 * env * scale);
+        return null;
       }
+
       case 'look_back': {
         const env = smoothEnvelope(t, 0.24, 0.74);
-        addOffset(offsets, 'hips', 0, -0.1 * env * scale, 0);
+        // Rotação total natural ~38° distribuída da cintura até a cabeça
+        addOffset(offsets, 'hips', 0, -0.06 * env * scale, 0);
         addOffset(
           offsets,
           'spine',
-          0.02 * env * scale,
-          -0.18 * env * scale,
-          -0.03 * env * scale,
+          0.015 * env * scale,
+          -0.11 * env * scale,
+          -0.02 * env * scale,
         );
-        addOffset(offsets, 'chest', 0, -0.16 * env * scale, 0);
+        addOffset(offsets, 'chest', 0, -0.1 * env * scale, 0);
         addOffset(
           offsets,
           'neck',
-          -0.03 * env * scale,
-          -0.24 * env * scale,
-          0.04 * env * scale,
+          -0.02 * env * headScale,
+          -0.15 * env * headScale,
+          0.025 * env * headScale,
         );
         addOffset(
           offsets,
           'head',
-          -0.04 * env * scale,
-          -0.38 * env * scale,
-          0.06 * env * scale,
+          -0.03 * env * headScale,
+          -0.25 * env * headScale,
+          0.04 * env * headScale,
         );
         addOffset(
           offsets,
           'rightShoulder',
           0,
-          -0.08 * env * scale,
-          -0.04 * env * scale,
+          -0.06 * env * scale,
+          -0.03 * env * scale,
         );
-        break;
+        return {
+          x: -1.15 * env * scale,
+          y: 0.04 * env * scale,
+          z: -0.35 * env * scale,
+        };
       }
+
       case 'shrug': {
         const env = smoothEnvelope(t, 0.22, 0.76);
-        const blendWeight = Math.min(Math.max(env * Math.min(scale, 1), 0), 1);
+        const blendWeight = clamp(env * Math.min(rawScale, 1), 0, 1);
 
-        addOffset(offsets, 'leftShoulder', 0, 0, 0.22 * env * scale);
-        addOffset(offsets, 'rightShoulder', 0, 0, -0.22 * env * scale);
-        setTargetPose(
+        addOffset(offsets, 'leftShoulder', 0, 0, 0.18 * env * scale);
+        addOffset(offsets, 'rightShoulder', 0, 0, -0.18 * env * scale);
+
+        setTargetQuat(
           targetPoses,
           'rightUpperArm',
-          -0.22,
-          0.15,
-          0.85,
+          composeUpperArmQuaternion('right', {
+            down: 0.96 - clearance * 0.35,
+            forward: 0.18,
+            across: -0.08 - clearance * 0.25,
+            twist: -0.22,
+          }),
           blendWeight,
         );
-        setTargetPose(
+        setTargetQuat(
           targetPoses,
           'leftUpperArm',
-          -0.22,
-          -0.15,
-          -0.85,
+          composeUpperArmQuaternion('left', {
+            down: 0.96 - clearance * 0.35,
+            forward: 0.18,
+            across: -0.08 - clearance * 0.25,
+            twist: -0.22,
+          }),
           blendWeight,
         );
-        setTargetPose(
+        setTargetQuat(
           targetPoses,
           'rightLowerArm',
-          0,
-          1.15,
-          -0.25,
+          composeForearmQuaternion('right', {
+            bend: 1.15 + bendComp * 0.5,
+            pronate: -0.78, // Supinação: palmas viradas para cima
+          }),
           blendWeight,
         );
-        setTargetPose(
+        setTargetQuat(
           targetPoses,
           'leftLowerArm',
-          0,
-          -1.15,
-          0.25,
+          composeForearmQuaternion('left', {
+            bend: 1.15 + bendComp * 0.5,
+            pronate: -0.78,
+          }),
           blendWeight,
         );
-        setTargetPose(targetPoses, 'rightHand', 0, 0, -0.28, blendWeight);
-        setTargetPose(targetPoses, 'leftHand', 0, 0, 0.28, blendWeight);
-        addOffset(
-          offsets,
-          'head',
-          0.04 * env * scale,
-          0.05 * env * scale,
-          0.14 * env * scale,
-        );
-        break;
-      }
-      case 'stretch': {
-        const env = smoothEnvelope(t, 0.26, 0.72);
-        const blendWeight = Math.min(Math.max(env * Math.min(scale, 1), 0), 1);
-
-        addOffset(offsets, 'chest', -0.14 * env * scale, 0, 0);
-        addOffset(offsets, 'upperChest', -0.08 * env * scale, 0, 0);
-        addOffset(
-          offsets,
-          'head',
-          -0.12 * env * scale,
-          0,
-          0.04 * env * scale,
-        );
-        setTargetPose(
-          targetPoses,
-          'rightUpperArm',
-          -0.65,
-          -0.12,
-          -0.78,
-          blendWeight,
-        );
-        setTargetPose(
-          targetPoses,
-          'leftUpperArm',
-          -0.65,
-          0.12,
-          0.78,
-          blendWeight,
-        );
-        setTargetPose(
-          targetPoses,
-          'rightLowerArm',
-          0,
-          0.55,
-          -0.35,
-          blendWeight,
-        );
-        setTargetPose(
-          targetPoses,
-          'leftLowerArm',
-          0,
-          -0.55,
-          0.35,
-          blendWeight,
-        );
-        break;
-      }
-      case 'think_chin': {
-        const env = smoothEnvelope(t, 0.24, 0.76);
-        const blendWeight = Math.min(Math.max(env * Math.min(scale, 1), 0), 1);
-
-        setTargetPose(
-          targetPoses,
-          'rightUpperArm',
-          -0.95,
-          0.52,
-          0.42,
-          blendWeight,
-        );
-        setTargetPose(
-          targetPoses,
-          'rightLowerArm',
-          0,
-          1.95,
-          0.12,
-          blendWeight,
-        );
-        setTargetPose(
+        setTargetQuat(
           targetPoses,
           'rightHand',
-          0.12,
-          0.15,
-          -0.08,
+          composeHandQuaternion('right', { pitch: -0.14, yaw: 0.12 }),
+          blendWeight,
+        );
+        setTargetQuat(
+          targetPoses,
+          'leftHand',
+          composeHandQuaternion('left', { pitch: -0.14, yaw: 0.12 }),
           blendWeight,
         );
         addOffset(
           offsets,
           'head',
-          -0.05 * env * scale,
-          0.1 * env * scale,
-          0.12 * env * scale,
+          0.03 * env * headScale,
+          0.04 * env * headScale,
+          0.11 * env * headScale,
+        );
+        return null;
+      }
+
+      case 'stretch': {
+        const env = smoothEnvelope(t, 0.26, 0.72);
+        const blendWeight = clamp(env * Math.min(rawScale, 1), 0, 1);
+
+        if (this.profile.hasUpperChest) {
+          addOffset(offsets, 'chest', -0.11 * env * scale, 0, 0);
+          addOffset(offsets, 'upperChest', -0.06 * env * scale, 0, 0);
+        } else {
+          addOffset(offsets, 'chest', -0.16 * env * scale, 0, 0);
+        }
+        addOffset(
+          offsets,
+          'head',
+          -0.09 * env * headScale,
+          0,
+          0.03 * env * headScale,
+        );
+
+        // Braços abertos em V suave acima dos ombros, cotovelos levemente flexionados em Y
+        setTargetQuat(
+          targetPoses,
+          'rightUpperArm',
+          composeUpperArmQuaternion('right', {
+            down: -0.82 + clearance * 0.25,
+            forward: 0.22,
+            across: -0.12 - clearance * 0.2,
+            twist: -0.25,
+          }),
+          blendWeight,
+        );
+        setTargetQuat(
+          targetPoses,
+          'leftUpperArm',
+          composeUpperArmQuaternion('left', {
+            down: -0.82 + clearance * 0.25,
+            forward: 0.22,
+            across: -0.12 - clearance * 0.2,
+            twist: -0.25,
+          }),
+          blendWeight,
+        );
+        setTargetQuat(
+          targetPoses,
+          'rightLowerArm',
+          composeForearmQuaternion('right', {
+            bend: 0.32,
+            pronate: -0.2,
+          }),
+          blendWeight,
+        );
+        setTargetQuat(
+          targetPoses,
+          'leftLowerArm',
+          composeForearmQuaternion('left', {
+            bend: 0.32,
+            pronate: -0.2,
+          }),
+          blendWeight,
+        );
+        return null;
+      }
+
+      case 'think_chin': {
+        const env = smoothEnvelope(t, 0.24, 0.76);
+        const blendWeight = clamp(env * Math.min(rawScale, 1), 0, 1);
+
+        setTargetQuat(
+          targetPoses,
+          'rightUpperArm',
+          composeUpperArmQuaternion('right', {
+            down: 0.58 - clearance * 0.2,
+            forward: 0.68,
+            across: 0.34 - clearance * 0.45,
+            twist: -0.32,
+          }),
+          blendWeight,
+        );
+        setTargetQuat(
+          targetPoses,
+          'rightLowerArm',
+          composeForearmQuaternion('right', {
+            bend: 1.88 + bendComp,
+            pronate: 0.18,
+          }),
+          blendWeight,
+        );
+        setTargetQuat(
+          targetPoses,
+          'rightHand',
+          composeHandQuaternion('right', {
+            pitch: 0.14,
+            yaw: 0.1,
+            roll: -0.06,
+          }),
+          blendWeight,
+        );
+        addOffset(
+          offsets,
+          'head',
+          -0.04 * env * headScale,
+          0.08 * env * headScale,
+          0.095 * env * headScale,
         );
         addOffset(
           offsets,
           'neck',
-          -0.02 * env * scale,
-          0.04 * env * scale,
-          0.04 * env * scale,
+          -0.018 * env * headScale,
+          0.032 * env * headScale,
+          0.035 * env * headScale,
         );
-        break;
+        return null;
       }
+
       case 'hand_on_hip': {
         const env = smoothEnvelope(t, 0.24, 0.74);
-        const blendWeight = Math.min(Math.max(env * Math.min(scale, 1), 0), 1);
+        const blendWeight = clamp(env * Math.min(rawScale, 1), 0, 1);
 
-        setTargetPose(
+        // Braço direito aberto lateralmente e levemente recuado, mão apoiada junto à cintura
+        setTargetQuat(
           targetPoses,
           'rightUpperArm',
-          0.12,
-          -0.25,
-          0.72,
+          composeUpperArmQuaternion('right', {
+            down: 0.78 - clearance * 0.35,
+            forward: -0.14,
+            across: -0.22 - clearance * 0.25,
+            twist: 0.55,
+          }),
           blendWeight,
         );
-        setTargetPose(
+        setTargetQuat(
           targetPoses,
           'rightLowerArm',
-          0,
-          1.45,
-          0.42,
+          composeForearmQuaternion('right', {
+            bend: 1.48 + bendComp * 0.6,
+            pronate: 0.45,
+          }),
           blendWeight,
         );
-        setTargetPose(targetPoses, 'rightHand', 0, 0, -0.25, blendWeight);
+        setTargetQuat(
+          targetPoses,
+          'rightHand',
+          composeHandQuaternion('right', {
+            pitch: -0.22,
+            yaw: -0.1,
+            roll: 0.12,
+          }),
+          blendWeight,
+        );
         addOffset(
           offsets,
           'hips',
           0,
-          0.06 * env * scale,
-          -0.04 * env * scale,
+          0.045 * env * scale,
+          -0.03 * env * scale,
         );
         addOffset(
           offsets,
           'spine',
+          -0.025 * env * scale,
           -0.03 * env * scale,
-          -0.04 * env * scale,
-          0.05 * env * scale,
+          0.035 * env * scale,
         );
         addOffset(
           offsets,
           'head',
-          -0.04 * env * scale,
-          0.06 * env * scale,
-          -0.07 * env * scale,
+          -0.03 * env * headScale,
+          0.045 * env * headScale,
+          -0.055 * env * headScale,
         );
-        break;
+        return null;
       }
     }
   }

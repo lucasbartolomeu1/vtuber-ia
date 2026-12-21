@@ -169,6 +169,7 @@ export function StageView({ initialSnapshot }: StageViewProps = {}) {
       aria-label="Modo palco para transmissão no OBS"
     >
       <AvatarBackground
+        avatarId={snapshot.avatarId}
         avatarUrl={avatarLibrary.activeAvatarUrl}
         mouthLevel={snapshot.mouthLevel}
         visemes={snapshot.visemes}
